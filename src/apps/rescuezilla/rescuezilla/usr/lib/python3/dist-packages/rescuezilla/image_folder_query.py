@@ -582,7 +582,7 @@ class ImageFolderQuery:
                 "has_warnings": bool(getattr(img_obj, "warning_dict", None)),
                 "base_realpath": base_real,
                 "base_suggested": base_suggested,
-                "base_label": "Initial Full" if is_root else "Standalone Full",
+                "base_label": _("Initial Full") if is_root else _("Standalone Full"),
                 "base_missing": False,
             }
 
@@ -613,10 +613,10 @@ class ImageFolderQuery:
                     bpt = by_real.get(breal) if breal else None
                     if bpt is not None:
                         p["base_label"] = (
-                            "Initial Full ({t})".format(t=bpt["display_time"])
+                            _("Initial Full ({t})").format(t=bpt["display_time"])
                             if bpt["is_root"] and bpt["display_time"]
-                            else ("Initial Full" if bpt["is_root"] else (
-                                "{t} Full".format(t=bpt["display_time"])
+                            else (_("Initial Full") if bpt["is_root"] else (
+                                _("{t} Full").format(t=bpt["display_time"])
                                 if bpt["display_time"]
                                 else bpt["name"]
                             ))

@@ -53,13 +53,13 @@ def _load_rzdiff_manifest(dir):
     try:
         import diff_format
     except Exception as exc:  # pragma: no cover - module ships with SeekZilla
-        return None, "Unable to load differential backup support: " + str(exc)
+        return None, _("Unable to load differential backup support: {error}").format(error=str(exc))
     try:
         return diff_format.load_diff_manifest(dir), None
     except diff_format.DiffFormatError as exc:
         return None, str(exc)
     except Exception as exc:
-        return None, "Unable to read differential manifest: " + str(exc)
+        return None, _("Unable to read differential manifest: {error}").format(error=str(exc))
 
 
 # Clonezilla images can be created by Clonezilla using its 'savedisk' and 'saveparts' functions. See the official
@@ -230,9 +230,9 @@ class ClonezillaImage:
         if not is_needs_decryption:
             self.rzdiff_manifest, rzdiff_error = _load_rzdiff_manifest(dir)
             if rzdiff_error is not None:
-                self.warning_dict["rzdiff_manifest"] = (
-                    "Differential backup manifest is invalid: " + rzdiff_error
-                )
+                self.warning_dict["rzdiff_manifest"] = _(
+                    "Differential backup manifest is invalid: {error}"
+                ).format(error=rzdiff_error)
             self.is_rzdiff_image = self.rzdiff_manifest is not None
 
         notes_filepath = os.path.join(dir, "rescuezilla.description.txt")
@@ -244,7 +244,7 @@ class ClonezillaImage:
                 or ""
             )
             if base_name:
-                tag = "[Diff <- " + str(base_name) + "]"
+                tag = _("[Diff <- {base}]").format(base=str(base_name))
                 if tag not in self.user_notes:
                     self.user_notes = (
                         (tag + " " + self.user_notes).strip()
@@ -618,7 +618,7 @@ class ClonezillaImage:
         if self.is_rzdiff_image:
             # Distinguish differential images (which need their base) in the
             # Restore / Verify / Image Explorer image lists.
-            self.enduser_filename = self.enduser_filename + " [Diff]"
+            self.enduser_filename = self.enduser_filename + " " + _("[Diff]")
 
         pp = pprint.PrettyPrinter(indent=4)
         pp.pprint(self.image_format_dict_dict)

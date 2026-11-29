@@ -541,29 +541,32 @@ def discover_compatible_base_images(
         )
         if all_drifted:
             if candidate["is_multi_drive"]:
-                candidate["label"] = "{name}  ({found}/{total} drives · Device name changed)".format(
+                candidate["label"] = _("{name}  ({found}/{total} drives · Device name changed)").format(
                     name=candidate["name"],
                     found=len(candidate["base_dirs_by_drive"]),
                     total=len(keys),
                 )
             else:
                 dk_only, old_name = next(iter(drifted.items()))
-                candidate["label"] = "{name}  [Device name changed: {old} -> {new}]".format(
+                candidate["label"] = _("{name}  [Device name changed: {old} -> {new}]").format(
                     name=candidate["name"],
                     old=old_name or "?",
                     new=shorts[dk_only],
                 )
+        elif candidate["is_multi_drive"]:
+            label = (
+                _("{name}  ({found}/{total} drives · Ready)")
+                if candidate["ready"]
+                else _("{name}  ({found}/{total} drives · Index not built)")
+            )
+            candidate["label"] = label.format(
+                name=candidate["name"],
+                found=len(candidate["base_dirs_by_drive"]),
+                total=len(keys),
+            )
         else:
-            state_text = "Ready" if candidate["ready"] else "Needs .rzbhash index"
-            if candidate["is_multi_drive"]:
-                candidate["label"] = "{name}  ({found}/{total} drives · {state})".format(
-                    name=candidate["name"],
-                    found=len(candidate["base_dirs_by_drive"]),
-                    total=len(keys),
-                    state=state_text,
-                )
-            else:
-                candidate["label"] = "{name}  [{state}]".format(name=candidate["name"], state=state_text)
+            label = _("{name}  [Ready]") if candidate["ready"] else _("{name}  [Index not built]")
+            candidate["label"] = label.format(name=candidate["name"])
         return candidate
 
     def _needs_sort_key(c):
@@ -652,7 +655,7 @@ def discover_compatible_base_images(
             continue
         missing = [dk for dk in keys if dk not in group]
         candidate = {
-            "label": "{name} ({found}/{total} drives)".format(
+            "label": _("{name} ({found}/{total} drives)").format(
                 name=gkey, found=len(by_drive), total=total
             ),
             "name": gkey,
@@ -687,11 +690,15 @@ def build_differential_partition_preview(drive_keys, partitions_to_backup_by_dri
       - "pending_bhash": the base has the Partclone image but no (valid)
         `.rzbhash` yet (Build Base Index makes it "diff"; otherwise it is saved
         as full).
+    Every partition entry also carries a stable `outcome` key (see
+    partition_outcome_text(); "changes" or one of the "full_*" reasons) and
+    `reason`, its translated plain wording.
     `omitted_base_parts` lists partitions present in the base that are not
     selected in Step 2.
 
     Returns {"drives": [...], "diff_count", "full_count", "pending_bhash_count",
-    "omitted_base_parts": {dk: [...]}, "summary_text"}.
+    "omitted_base_parts": {dk: [...]}, "summary_text"} (summary_text: the
+    plain per-partition plan shown on Step 7).
     """
     import os as _os
     import re as _re
@@ -790,47 +797,46 @@ def build_differential_partition_preview(drive_keys, partitions_to_backup_by_dri
             fs = str(info.get("filesystem") or "").strip().lower()
             is_extended = "extended" in str(info.get("type") or "")
             if not base_dir:
-                mode, reason = "full", "no compatible base for this drive"
+                mode, outcome = "full", "full_no_base"
             elif dk in drifted:
-                mode, reason = (
-                    "full",
-                    "drive name changed ({old} -> {new}) — saved as full".format(
-                        old=drifted.get(dk) or "?", new=_short_drive(dk)
-                    ),
-                )
+                mode, outcome = "full", "full_drive_renamed"
             elif fs in raw_fs:
-                mode, reason = "full", "partclone.dd — differential not applicable"
+                mode, outcome = "full", "full_not_indexable"  # partclone.dd
             elif fs == "swap" or is_extended:
-                mode, reason = "full", "not a Partclone filesystem — differential not applicable"
+                mode, outcome = "full", "full_not_indexable"  # not a Partclone filesystem
             elif (
                 short in images
                 and fs
                 and images[short][0] != "dd"
                 and _fs_family(fs) != _fs_family(images[short][0])
             ):
-                mode, reason = (
-                    "full",
-                    "filesystem changed ({old} -> {new}) — saved as full".format(
-                        old=images[short][0], new=fs
-                    ),
-                )
+                mode, outcome = "full", "full_fs_changed"
             elif short in pending and short in images:
-                mode, reason = "pending_bhash", "missing .rzbhash — click Build Base Index"
+                mode, outcome = "pending_bhash", "full_no_index"
             elif short in bhash:
-                mode, reason = "diff", "differential vs base .rzbhash"
+                mode, outcome = "diff", "changes"
             elif short in images:
                 base_fs, comp = images[short]
                 if base_fs == "dd":
-                    mode, reason = "full", "base saved it with partclone.dd — saved as full"
+                    mode, outcome = "full", "full_not_indexable"  # base used partclone.dd
                 elif comp in indexable_comps:
-                    mode, reason = "pending_bhash", "missing .rzbhash — click Build Base Index"
+                    mode, outcome = "pending_bhash", "full_no_index"
                 else:
-                    mode, reason = "full", "base compression ." + comp + " cannot be indexed — saved as full"
+                    mode, outcome = "full", "full_not_indexable"  # bzip2 / lz4 / xz ...
             else:
-                mode, reason = "full", "not in base — saved as standalone full partition"
+                mode, outcome = "full", "full_not_in_base"
             counts[mode] += 1
             entries.append(
-                {"partition": pk, "short_part": short, "filesystem": fs, "mode": mode, "reason": reason}
+                {
+                    "partition": pk,
+                    "short_part": short,
+                    "filesystem": fs,
+                    "mode": mode,
+                    # Stable key (see partition_outcome_text) + its plain wording.
+                    "outcome": outcome,
+                    "reason": partition_outcome_text(outcome),
+                    "old_filesystem": images[short][0] if short in images else "",
+                }
             )
         omitted = sorted((set(bhash) | set(images)) - selected_shorts) if base_dir else []
         omitted_by_drive[dk] = omitted
@@ -847,42 +853,41 @@ def build_differential_partition_preview(drive_keys, partitions_to_backup_by_dri
         )
 
         if base_dir:
-            head = "{drive}  ← base: {base}".format(
-                drive=_short_drive(dk), base=_os.path.basename(_os.path.normpath(base_dir))
+            lines.append(
+                _("{drive}: base backup {base}").format(
+                    drive=_short_drive(dk),
+                    base=_os.path.basename(_os.path.normpath(base_dir)),
+                )
             )
         else:
-            head = "{drive}  ← no compatible base (full backup)".format(drive=_short_drive(dk))
-        lines.append(head)
+            lines.append(
+                _("{drive}: no base backup (every partition is saved as a full copy)").format(
+                    drive=_short_drive(dk)
+                )
+            )
         if dk in drifted:
             lines.append(
-                "  ! device name changed (base: {old}, now: {new}); partitions whose names differ are saved as full".format(
-                    old=drifted.get(dk) or "?", new=_short_drive(dk)
-                )
+                "  "
+                + _(
+                    "The drive name changed (base: {old}, now: {new}): every partition is saved as a full copy."
+                ).format(old=drifted.get(dk) or "?", new=_short_drive(dk))
             )
-        width = max([len(e["short_part"]) for e in entries] + [4])
-        fs_width = max([len(e["filesystem"] or "-") for e in entries] + [2])
-        tags = {"diff": "DIFF", "full": "FULL", "pending_bhash": "NEEDS INDEX"}
-        for e in entries:
-            lines.append(
-                "  {part}  {fs}  {tag:<11}  {reason}".format(
-                    part=e["short_part"].ljust(width),
-                    fs=(e["filesystem"] or "-").ljust(fs_width),
-                    tag=tags[e["mode"]],
-                    reason=e["reason"],
-                )
-            )
+        for text in partition_plan_lines(
+            [dict(e, details=e["filesystem"]) for e in entries]
+        ):
+            lines.append("  " + text)
         if omitted:
             lines.append(
-                "  in base but not selected (not included): " + ", ".join(omitted)
+                "  "
+                + _(
+                    "In the base backup but not selected (not saved this time): {parts}"
+                ).format(parts=", ".join(omitted))
             )
-    lines.append(
-        "Total: {d} differential · {f} full · {p} waiting for .rzbhash".format(
-            d=counts["diff"], f=counts["full"], p=counts["pending_bhash"]
-        )
-    )
     if counts["pending_bhash"]:
         lines.append(
-            "Partitions waiting for .rzbhash are saved as full unless you click 'Build Base Index (.rzbhash)...' first."
+            _(
+                "Partitions without an index are saved as a full copy. To save only their changes, go back to Step 4 and build the index first."
+            )
         )
     return {
         "drives": drives,
@@ -901,93 +906,499 @@ def build_differential_partition_preview(drive_keys, partitions_to_backup_by_dri
 
 
 def backup_set_base_label(entry):
-    """Human-readable name of the Full point a differential would use as base."""
+    """Plain name of the Full point a differential would use as base (Step 7, errors)."""
     if not isinstance(entry, dict):
         return "?"
     if "latest_full_dir" in entry and not entry.get("latest_full_dir"):
-        return "no complete Full point"
-    disp = entry.get("latest_full_display") or ""
+        return _("no complete Full backup")
+    disp = entry.get("latest_full_display") or "?"
     if entry.get("latest_full_is_root", True):
-        return "Initial Full ({t})".format(t=disp) if disp else "Initial Full"
-    name = "snapshots/" + str(entry.get("latest_full_name") or "?")
-    return "{n} ({t})".format(n=name, t=disp) if disp else name
+        return _("the Full backup of {date} (folder root)").format(date=disp)
+    return _("the Full backup of {date} (snapshots/{name})").format(
+        date=disp, name=str(entry.get("latest_full_name") or "?")
+    )
 
 
-def backup_set_status_tag(entry, is_latest=False):
-    """Status tag shown next to a backup-set folder, e.g. `[Latest · 3 points · 3/4 parts · Ready]`."""
+# Stable per-partition outcome keys -> plain wording (Step 4 card, Step 7).
+def partition_outcome_text(outcome):
+    """Plain wording of one per-partition outcome key."""
+    texts = {
+        "changes": _("only the changes are saved"),
+        "full_not_in_base": _("full copy: not in the base backup"),
+        "full_no_index": _("full copy: the base has no index for it yet"),
+        "full_not_indexable": _("full copy: this backup format cannot be indexed"),
+        "full_new_folder": _("full copy (new folder)"),
+        "full_new_point": _("full copy (new Full point)"),
+        "full_fs_changed": _("full copy: the file system changed since the base backup"),
+        "full_drive_renamed": _("full copy: the drive name changed since the base backup"),
+        "full_no_base": _("full copy: no base backup for this drive"),
+    }
+    return texts.get(outcome, _("full copy"))
+
+
+def partition_plan_lines(rows):
+    """Plain per-partition lines for rows [{"short_part", "details", "outcome"}].
+
+    One line when every partition (2 or more) has the same outcome, otherwise
+    one line per partition. `details` (label / file system / size) is optional.
+    """
+    rows = list(rows or [])
+    if not rows:
+        return [_("No partition of this drive is selected.")]
+    outcomes = {r.get("outcome") for r in rows}
+    if len(rows) >= 2 and len(outcomes) == 1:
+        return [
+            _("All {count} partitions: {outcome}.").format(
+                count=len(rows), outcome=partition_outcome_text(rows[0].get("outcome"))
+            )
+        ]
+    lines = []
+    for r in rows:
+        text = partition_outcome_text(r.get("outcome"))
+        if r.get("details"):
+            lines.append(
+                _("{partition} ({details}): {outcome}").format(
+                    partition=r.get("short_part") or "?", details=r["details"], outcome=text
+                )
+            )
+        else:
+            lines.append(
+                _("{partition}: {outcome}").format(
+                    partition=r.get("short_part") or "?", outcome=text
+                )
+            )
+    return lines
+
+
+def _partition_details(pinfo):
+    """`Windows, ntfs, 300.0GB` from a drive_state partition dict (data only)."""
+    info = pinfo if isinstance(pinfo, dict) else {}
+    bits = []
+    label = str(info.get("label") or "").strip()
+    if label:
+        bits.append(label)
+    fs = str(info.get("filesystem") or "").strip()
+    if fs:
+        bits.append(fs)
+    size = info.get("size")
+    if size not in (None, ""):
+        try:
+            bits.append(Utility.human_readable_filesize(int(size)))
+        except Exception:
+            pass
+    return ", ".join(bits)
+
+
+def _short_partition_key(pk):
+    return re.sub("/", "-", re.sub(r"^/dev/", "", str(pk).strip()))
+
+
+def backup_set_index_state(entry):
+    """Index (.rzbhash) state of a backup-set folder's differential base.
+
+    Returns {"state", "done", "total", "missing_bytes"} where state is one of
+    "complete", "none", "partial" (e.g. index building was cancelled half-way:
+    the finished partitions keep their index), "not_indexable", "no_full"
+    (no complete Full point) or "drifted" (device name changed).
+    """
+    entry = entry if isinstance(entry, dict) else {}
+    done = len(set(entry.get("bhash_parts") or ()))
+    missing = len(entry.get("missing_images") or ())
+    result = {
+        "done": done,
+        "total": done + missing,
+        "missing_bytes": int(entry.get("missing_bhash_bytes") or 0),
+    }
+    if entry.get("drifted"):
+        state = "drifted"
+    elif entry.get("has_complete_full") is False:
+        state = "no_full"
+    elif entry.get("not_indexable_reason"):
+        state = "not_indexable"
+    elif missing == 0 and done > 0:
+        state = "complete"
+    elif done == 0:
+        state = "none"
+    else:
+        state = "partial"
+    result["state"] = state
+    return result
+
+
+def backup_set_status_tags(entry, is_latest=False):
+    """Small independent status tags of a backup-set folder row.
+
+    Returns [(text, style, tooltip)]; style is one of "latest", "info",
+    "good", "warn", "bad" (CSS class rz-tag-<style>). File names such as
+    .rzbhash only appear in tooltips.
+    """
     entry = entry if isinstance(entry, dict) else {}
     tags = []
     if is_latest:
-        tags.append("Latest")
-    points = int(entry.get("snapshot_count") or 1)
-    tags.append("{n} point{s}".format(n=points, s="" if points == 1 else "s"))
-    selected = int(entry.get("selected_part_count") or 0)
-    if selected:
         tags.append(
-            "{o}/{s} parts".format(o=int(entry.get("overlap_count") or 0), s=selected)
+            (_("Latest"), "latest", _("The backup folder of this drive with the newest backup."))
+        )
+    points = int(entry.get("snapshot_count") or 1)
+    tags.append((_("Recovery points: {count}").format(count=points), "info", ""))
+    index = backup_set_index_state(entry)
+    index_tip = _(
+        "The index (Info-bhash-<partition>.rzbhash files next to the Full backup) lets a differential backup save only the changes."
+    )
+    state = index["state"]
+    if state == "drifted":
+        tags.append(
+            (
+                _("Full only: drive name changed"),
+                "bad",
+                _("Saved when this drive was named {old}; it is now {new}.").format(
+                    old=entry.get("base_drive_name") or "?",
+                    new=re.sub(r"^/dev/", "", str(entry.get("drive_key") or "?")),
+                ),
+            )
+        )
+    elif state == "no_full":
+        tags.append(
+            (
+                _("Full only: no complete Full backup"),
+                "bad",
+                entry.get("not_ready_reason") or "",
+            )
+        )
+    elif state == "not_indexable":
+        tags.append(
+            (
+                _("Full only: cannot be indexed"),
+                "bad",
+                entry.get("not_indexable_reason") or "",
+            )
+        )
+    elif state == "complete":
+        tags.append((_("Index: complete"), "good", index_tip))
+    elif state == "none":
+        tags.append((_("Index: not built"), "warn", index_tip))
+    else:
+        tags.append(
+            (
+                _("Index: incomplete ({done}/{total})").format(
+                    done=index["done"], total=index["total"]
+                ),
+                "warn",
+                index_tip,
+            )
         )
     incomplete = int(entry.get("incomplete_count") or 0)
     if incomplete:
-        tags.append("{n} incomplete".format(n=incomplete))
-    if entry.get("drifted"):
-        tags.append("Device drifted")
-    elif entry.get("has_complete_full") is False:
-        tags.append("No complete Full · Full only")
-    elif entry.get("not_indexable_reason"):
-        tags.append("Not indexable · Full only")
-    elif not entry.get("has_any_bhash"):
-        tags.append("Needs .rzbhash")
-    elif entry.get("needs_bhash"):
         tags.append(
-            "Needs .rzbhash ({n} part{s})".format(
-                n=int(entry.get("missing_bhash_count") or 0),
-                s="" if int(entry.get("missing_bhash_count") or 0) == 1 else "s",
+            (
+                _("Interrupted backups: {count}").format(count=incomplete),
+                "warn",
+                _("Interrupted or failed backups are never used as a base."),
             )
         )
-    else:
-        tags.append("Ready")
-    return "[" + " · ".join(tags) + "]"
+    return tags
 
 
-def backup_set_timeline_text(entry, max_points=4):
-    """One-line timeline summary (newest first), e.g. `↳ Timeline: ... Diff → ... Initial Full`."""
+def backup_set_point_type_text(point):
+    """Type line of a timeline block: Full / Differential / Full (initial) (+ incomplete)."""
+    point = point if isinstance(point, dict) else {}
+    complete = point.get("complete") is not False
+    if point.get("kind") == "diff":
+        return _("Differential") if complete else _("Differential (incomplete)")
+    if point.get("is_root"):
+        return _("Full (initial)") if complete else _("Full (initial, incomplete)")
+    return _("Full") if complete else _("Full (incomplete)")
+
+
+def _timeline_datetime(point):
+    text = str((point or {}).get("display_time") or "")
+    try:
+        return datetime.strptime(text, "%Y-%m-%d %H:%M")
+    except ValueError:
+        pass
+    try:
+        ts = float((point or {}).get("sort_ts") or 0)
+        return datetime.fromtimestamp(ts) if ts > 0 else None
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def backup_set_summary_line(entry):
+    """One-line summary of a folder that is not selected: newest backup and its type."""
     entry = entry if isinstance(entry, dict) else {}
     points = list(entry.get("timeline") or [])
-    labels = []
-    for point in points[: max(1, int(max_points))]:
-        if point.get("is_root"):
-            kind = "Initial Full"
-        elif point.get("kind") == "diff":
-            kind = "Diff"
+    if not points:
+        return ""
+    newest = points[0]
+    return _("Newest backup: {time} ({type})").format(
+        time=newest.get("display_time") or "?", type=backup_set_point_type_text(newest)
+    )
+
+
+def backup_set_timeline_model(entry, action, max_points=4, now=None):
+    """Blocks of the Step 4 card timeline for the selected option (oldest -> newest).
+
+    `action`: "new_full" (entry ignored: only this backup), "existing_full" or
+    "existing_diff". At most `max_points` existing points are shown (for a
+    differential the base is always among them); hidden older points become
+    one "older" block on the left, hidden points between the base and the
+    newer shown points one "gap" block. The last block is always this backup.
+
+    Block dict keys: "kind" ("point" / "older" / "gap" / "this"), "time_text",
+    "type_text", "is_base", "complete", "count" (older / gap), "point".
+    Returns {"blocks", "explanation", "base", "blocked"}.
+    """
+    entry = entry if isinstance(entry, dict) else {}
+    now = now or datetime.today()
+    model = {"blocks": [], "explanation": "", "base": None, "blocked": False}
+    if action not in ("existing_full", "existing_diff") or not entry:
+        model["blocks"] = [
+            {
+                "kind": "this",
+                "time_text": _("This backup"),
+                "type_text": _("Full, new folder"),
+                "is_base": False,
+                "complete": True,
+            }
+        ]
+        model["explanation"] = _(
+            "This backup creates a new backup folder with a Full backup; later differential backups can be based on it."
+        )
+        return model
+    points = list(reversed(list(entry.get("timeline") or [])))  # oldest first
+    base_idx = None
+    index_state = backup_set_index_state(entry)["state"]
+    blocked = action == "existing_diff" and index_state in ("drifted", "no_full", "not_indexable")
+    if action == "existing_diff" and not blocked and entry.get("latest_full_dir"):
+        base_norm = os.path.normpath(entry["latest_full_dir"])
+        for i, p in enumerate(points):
+            if os.path.normpath(str(p.get("path") or "")) == base_norm:
+                base_idx = i
+    limit = max(1, int(max_points))
+    n = len(points)
+    if n <= limit:
+        shown = set(range(n))
+    elif base_idx is None or base_idx >= n - limit:
+        shown = set(range(n - limit, n))
+    else:
+        shown = {base_idx} | set(range(n - (limit - 1), n))
+    dts = [_timeline_datetime(points[i]) for i in sorted(shown)]
+    years = {d.year for d in dts if d is not None} | {now.year}
+    with_year = len(years) > 1
+    blocks = []
+    hidden = 0
+    for i, p in enumerate(points):
+        if i not in shown:
+            hidden += 1
+            continue
+        if hidden:
+            first = not blocks
+            blocks.append(
+                {
+                    "kind": "older" if first else "gap",
+                    "time_text": (
+                        _("+{count} older") if first else _("+{count} more")
+                    ).format(count=hidden),
+                    "type_text": "",
+                    "count": hidden,
+                    "is_base": False,
+                    "complete": True,
+                }
+            )
+            hidden = 0
+        dt = _timeline_datetime(p)
+        if dt is None:
+            time_text = str(p.get("display_time") or p.get("name") or "?")
         else:
-            kind = "Full"
-        when = point.get("display_time") or point.get("name") or "?"
-        if point.get("complete") is False:
-            kind += " (incomplete)"
-        labels.append("{t} {k}".format(t=when, k=kind))
-    text = "↳ Timeline: " + (" → ".join(labels) if labels else "?")
-    hidden = len(points) - len(labels)
-    if hidden > 0:
-        text += " → +{n} older".format(n=hidden)
-    legacy = entry.get("legacy_sibling_diffs") or []
-    if legacy:
-        text += "  · {n} older flat diff folder(s) beside it".format(n=len(legacy))
-    return text
+            time_text = dt.strftime("%Y-%m-%d %H:%M" if with_year else "%m-%d %H:%M")
+        blocks.append(
+            {
+                "kind": "point",
+                "time_text": time_text,
+                "type_text": backup_set_point_type_text(p),
+                "is_base": i == base_idx,
+                "complete": p.get("complete") is not False,
+                "point": p,
+            }
+        )
+    if action == "existing_diff":
+        this_type = _("Differential (not possible)") if blocked else _("Differential")
+    else:
+        this_type = _("Full")
+    blocks.append(
+        {
+            "kind": "this",
+            "time_text": _("This backup"),
+            "type_text": this_type,
+            "is_base": False,
+            "complete": True,
+        }
+    )
+    model["blocks"] = blocks
+    model["blocked"] = blocked
+    if action == "existing_full":
+        model["explanation"] = _(
+            "This backup is a new Full point; later differential backups will be based on it."
+        )
+    elif not blocked:
+        base = points[base_idx] if base_idx is not None else None
+        model["base"] = base
+        model["explanation"] = _(
+            "This backup saves only the changes since the Full backup of {date}."
+        ).format(date=(base or {}).get("display_time") or entry.get("latest_full_display") or "?")
+    return model
 
 
-def backup_set_choice_description(choice, entry=None):
-    """Plain-text description of a per-drive Step 4 choice (used by Step 7)."""
+def backup_set_blocked_text(entry, drive_key):
+    """Why Differential into this folder is impossible ("" when it is possible)."""
+    entry = entry if isinstance(entry, dict) else {}
+    state = backup_set_index_state(entry)["state"]
+    if state == "drifted":
+        return _(
+            "Only the changes cannot be saved into this folder: it was made when this drive had another device name ({old}, now {new}). Choose Full or New backup folder."
+        ).format(
+            old=entry.get("base_drive_name") or "?",
+            new=re.sub(r"^/dev/", "", str(drive_key)),
+        )
+    if state == "no_full":
+        return _(
+            "Only the changes cannot be saved into this folder: {reason}. Choose Full or New backup folder."
+        ).format(reason=entry.get("not_ready_reason") or _("no complete Full backup"))
+    if state == "not_indexable":
+        return _(
+            "Only the changes cannot be saved into this folder: {reason}. Choose Full or New backup folder."
+        ).format(reason=entry.get("not_indexable_reason") or "?")
+    return ""
+
+
+def backup_set_index_notice(entry, format_bytes=None):
+    """Card notice for a Differential choice whose base index is missing ("" otherwise).
+
+    Returns (text, is_blocking): a base without any index blocks Next; a
+    partly indexed base (e.g. cancelled half-way) is allowed, the partitions
+    without an index are then saved as a full copy.
+    """
+    index = backup_set_index_state(entry)
+    fmt = format_bytes or (lambda n: str(n) + " B")
+    if index["state"] == "none" and (entry or {}).get("missing_images"):
+        return (
+            _(
+                "To save only changes, the index of the base must be built first ({size} to read). Or choose Full / New backup folder."
+            ).format(size=fmt(index["missing_bytes"])),
+            True,
+        )
+    if index["state"] == "none":
+        return (
+            _(
+                "The base has no index, so only the changes cannot be saved. Choose Full / New backup folder."
+            ),
+            True,
+        )
+    if index["state"] == "partial":
+        return (
+            _(
+                "Index incomplete: {done} of {total} partitions are indexed. Partitions without an index are saved as a full copy this time ({size}); click Continue Building Index… to finish it."
+            ).format(done=index["done"], total=index["total"], size=fmt(index["missing_bytes"])),
+            False,
+        )
+    return "", False
+
+
+def backup_set_partition_plan(drive_key, action, entry, parts, parent_dir=""):
+    """What happens to every selected partition of one drive (Step 4 card).
+
+    Returns {"rows": [{"partition", "short_part", "details", "outcome"}],
+    "lines": [...plain lines...], "omitted": [...], "saved_to": str}.
+    """
+    parts = parts or {}
+    entry = entry if isinstance(entry, dict) else None
+    rows = []
+    omitted = []
+    if action == "existing_diff" and entry is not None:
+        preview = build_differential_partition_preview(
+            [drive_key], {drive_key: parts}, entry.get("preview_candidate")
+        )
+        drive = next((d for d in preview["drives"] if d["drive"] == drive_key), None)
+        by_part = {e["partition"]: e for e in (drive or {}).get("partitions") or []}
+        omitted = list((drive or {}).get("omitted_base_parts") or [])
+        for pk, pinfo in parts.items():
+            e = by_part.get(pk) or {}
+            rows.append(
+                {
+                    "partition": pk,
+                    "short_part": e.get("short_part") or _short_partition_key(pk),
+                    "details": _partition_details(pinfo),
+                    "outcome": e.get("outcome") or "full_no_base",
+                }
+            )
+    else:
+        outcome = "full_new_point" if action == "existing_full" else "full_new_folder"
+        for pk, pinfo in parts.items():
+            rows.append(
+                {
+                    "partition": pk,
+                    "short_part": _short_partition_key(pk),
+                    "details": _partition_details(pinfo),
+                    "outcome": outcome,
+                }
+            )
+    lines = partition_plan_lines(rows)
+    if omitted:
+        lines.append(
+            _("In the base backup but not selected (not saved this time): {parts}").format(
+                parts=", ".join(omitted)
+            )
+        )
+    if action in ("existing_diff", "existing_full") and entry is not None:
+        saved_to = _("Saved to: {folder}/snapshots/ (the name is chosen on the next step)").format(
+            folder=entry.get("set_name") or "?"
+        )
+    else:
+        saved_to = _(
+            "Saved to: a new folder in {parent} (the name is chosen on the next step)"
+        ).format(parent=parent_dir or "?")
+    return {"rows": rows, "lines": lines, "omitted": omitted, "saved_to": saved_to}
+
+
+def bhash_build_cancel_summary(work, built, skipped=(), errors=()):
+    """Short explanation after Build Index was cancelled.
+
+    `work`: [(drive_key, base_dir, PtclImageSet)] that was requested;
+    `built` / `skipped`: short partition names; `errors`: "part: error" texts.
+    Finished partitions keep their index (each file is written atomically);
+    the unfinished ones can be indexed later with Continue Building Index….
+    """
+    built = list(built or [])
+    finished = set(built) | set(skipped or ())
+    failed = {str(e).split(":", 1)[0] for e in (errors or ())}
+    left = []
+    for _dk, _base, img in work or []:
+        part = getattr(img, "short_part", None) or "?"
+        if part not in finished and part not in failed and part not in left:
+            left.append(part)
+    none = _("none")
+    text = _(
+        "Finished (index kept): {done}\nNot finished: {left}\n\nYou can continue later: click Continue Building Index…. Until then, partitions without an index are saved as a full copy."
+    ).format(done=", ".join(built) or none, left=", ".join(left) or none)
+    return {"title": _("Index building was cancelled"), "text": text, "done": built, "left": left}
+
+
+def backup_set_choice_description(choice, entry=None, indexed=False):
+    """Plain description of a per-drive Step 4 choice (used by Step 7)."""
     action = (choice or {}).get("action", "new_full")
     name = (entry or {}).get("set_name") or os.path.basename(
         os.path.normpath(str((choice or {}).get("set_dir") or "?"))
     )
     if action == "existing_diff":
-        return "Differential point in existing folder {name} (Base: {base})".format(
-            name=name, base=backup_set_base_label(entry)
-        )
+        return _(
+            "Differential backup into the existing folder {name}: only the changes since {base} are saved."
+        ).format(name=name, base=backup_set_base_label(entry))
     if action == "existing_full":
-        return "New Full point in existing folder {name}".format(name=name)
-    return "New backup-set folder (Full backup)"
+        return _(
+            "New Full point in the existing folder {name} (its earlier backups are kept)."
+        ).format(name=name)
+    if indexed:
+        return _("New backup folder with a Full backup (with seekable index and block-hash index).")
+    return _("New backup folder with a Full backup.")
 
 
 def find_backup_set_entry(entries, set_dir):
@@ -1002,6 +1413,25 @@ def find_backup_set_entry(entries, set_dir):
 
 
 SEEKZILLA_BSET_CARDS_MIN_HEIGHT = 140
+# Backup Step 4 card timeline: existing points shown at most (older ones collapse).
+SEEKZILLA_TIMELINE_MAX_POINTS = 4
+# Backup Step 4 timeline blocks and status tags (fixed light colours: the Live
+# ISO uses the light Adwaita theme).
+SEEKZILLA_STEP4_CSS = """
+.rz-tag { padding: 0 6px; border-radius: 8px; font-size: smaller;
+          background-color: #e5e7eb; color: #1f2937; }
+.rz-tag-latest { background-color: #dbeafe; color: #1e3a8a; }
+.rz-tag-good { background-color: #dcfce7; color: #14532d; }
+.rz-tag-warn { background-color: #fef3c7; color: #78350f; }
+.rz-tag-bad { background-color: #fee2e2; color: #7f1d1d; }
+.rz-tl-block { border: 1px solid #94a3b8; border-radius: 4px;
+               background-color: #f8fafc; color: #0f172a; }
+.rz-tl-base { border: 3px solid #1d4ed8; background-color: #e0e7ff; }
+.rz-tl-incomplete { border-style: dashed; background-color: #f1f5f9; color: #94a3b8; }
+.rz-tl-older { border-style: dotted; background-color: #ffffff; color: #475569; }
+.rz-tl-this { border: 2px dashed #c2410c; background-color: #fff7ed; color: #7c2d12; }
+.rz-tl-arrow { color: #64748b; }
+"""
 # Recovery point grid: column -> (minimum width in characters, ellipsize mode)
 # for the columns that shrink first (4 = Folder, 5 = Notes); Base must stay readable.
 SEEKZILLA_RP_ELLIPSIZED_COLUMNS = {4: (10, "START"), 5: (6, "END")}  # Base (2) is never cut
@@ -1016,7 +1446,7 @@ def backup_set_diff_disabled_reason(entry):
     """
     entry = entry if isinstance(entry, dict) else {}
     if entry.get("has_complete_full") is False:
-        return entry.get("not_ready_reason") or "no complete Full point"
+        return entry.get("not_ready_reason") or _("no complete Full backup")
     if entry.get("not_indexable_reason") and not entry.get("drifted"):
         return entry.get("not_indexable_reason")
     return ""
@@ -1037,10 +1467,9 @@ def validate_backup_set_choices(drive_keys, choices, entries_by_drive, destinati
             continue
         norm = os.path.realpath(choice["set_dir"])
         if norm in used_sets:
-            return (
-                "{a} and {b} both chose the backup folder {folder}.\n\nEach backup-set "
-                "folder holds one drive: choose a different folder or New Folder (Full "
-                "Backup) for one of them."
+            return _(
+                "{a} and {b} both chose the backup folder {folder}.\n\nEach backup folder "
+                "holds one drive: choose a different folder or New backup folder for one of them."
             ).format(a=used_sets[norm], b=dk, folder=choice["set_dir"])
         used_sets[norm] = dk
     for dk in list(drive_keys or []):
@@ -1050,18 +1479,18 @@ def validate_backup_set_choices(drive_keys, choices, entries_by_drive, destinati
             continue
         entry = find_backup_set_entry((entries_by_drive or {}).get(dk), choice.get("set_dir"))
         if entry is None or not os.path.isdir(entry.get("set_dir") or ""):
-            return (
+            return _(
                 "{dk}: the selected backup folder is no longer available:\n{folder}\n\n"
-                "Choose New Folder (Full Backup), or click Browse to rescan the destination."
+                "Choose New backup folder, or click Browse to rescan the destination."
             ).format(dk=dk, folder=choice.get("set_dir"))
         if action != "existing_diff":
             continue
         if entry.get("drifted"):
-            return (
+            return _(
                 "{dk}: the backup folder {name} was saved when this drive had a different "
-                "device name ({old} -> {new}).\n\nDifferential backup requires matching "
-                "partition names. Choose Full or New Folder (Full Backup) for this drive, or "
-                "reboot if your drives enumerated in a different order."
+                "device name ({old} -> {new}).\n\nSaving only the changes requires matching "
+                "partition names. Choose Full or New backup folder for this drive, or "
+                "reboot if your drives were detected in a different order."
             ).format(
                 dk=dk,
                 name=entry.get("set_name"),
@@ -1069,23 +1498,23 @@ def validate_backup_set_choices(drive_keys, choices, entries_by_drive, destinati
                 new=re.sub(r"^/dev/", "", str(dk)),
             )
         if entry.get("has_complete_full") is False:
-            return (
-                "{dk}: {name} cannot receive a differential backup: {reason}.\n\n"
+            return _(
+                "{dk}: only the changes cannot be saved into {name}: {reason}.\n\n"
                 "An interrupted or failed backup is never used as a base. Choose Full "
-                "(a new full point in this folder) or New Folder (Full Backup) for this drive."
+                "(a new Full point in this folder) or New backup folder for this drive."
             ).format(dk=dk, name=entry.get("set_name"), reason=entry.get("not_ready_reason") or "?")
         if entry.get("not_indexable_reason"):
-            return (
-                "{dk}: {name} cannot be used as a differential base: {reason}.\n\n"
-                "Choose Full (a new full point in this folder) or New Folder (Full Backup) "
+            return _(
+                "{dk}: only the changes cannot be saved into {name}: {reason}.\n\n"
+                "Choose Full (a new Full point in this folder) or New backup folder "
                 "for this drive."
             ).format(dk=dk, name=entry.get("set_name"), reason=entry.get("not_indexable_reason"))
         if not entry.get("has_any_bhash"):
-            return (
-                "{dk}: the differential base of {name} ({base}) has no block-hash index "
-                "(Info-bhash-*.rzbhash) yet.\n\nClick 'Build Index (.rzbhash)...' next to the "
-                "folder (read-only on your original backup), or choose Full or New Folder "
-                "(Full Backup) for this drive."
+            return _(
+                "{dk}: to save only the changes into {name}, the index of its base "
+                "({base}) must be built first.\n\nClick Build Index… next to the folder "
+                "(your backup files are only read, never changed), or choose Full or New "
+                "backup folder for this drive."
             ).format(dk=dk, name=entry.get("set_name"), base=backup_set_base_label(entry))
     return None
 
@@ -1110,14 +1539,16 @@ def build_backup_set_diff_selection(drive_keys, choices, entries_by_drive):
             # Never silently turn a Differential choice into a full backup
             # (its destination is still named ...-diff).
             raise BackupSetSelectionError(
-                "{dk}: the backup folder chosen for the differential backup is no longer "
-                "listed:\n{folder}\n\nGo back to Step 4, click Browse to rescan the "
-                "destination and choose again.".format(dk=dk, folder=choice.get("set_dir"))
+                _(
+                    "{dk}: the backup folder chosen for the differential backup is no longer "
+                    "listed:\n{folder}\n\nGo back to Step 4, click Browse to rescan the "
+                    "destination and choose again."
+                ).format(dk=dk, folder=choice.get("set_dir"))
             )
         base_dir = choice.get("base_dir") or entry.get("latest_full_dir")
         if not base_dir:
             raise BackupSetSelectionError(
-                "{dk}: {name} has no complete Full point to use as differential base.".format(
+                _("{dk}: {name} has no complete Full backup to use as the base.").format(
                     dk=dk, name=entry.get("set_name")
                 )
             )
@@ -1230,15 +1661,12 @@ def incomplete_diff_point_count(points):
 
 
 def recovery_point_kind_tag(point):
+    complete = recovery_point_is_complete(point)
     if (point or {}).get("kind") == "diff":
-        tag = _("[Differential]")
-    elif (point or {}).get("is_root"):
-        tag = _("[Full · Initial]")
-    else:
-        tag = _("[Full]")
-    if not recovery_point_is_complete(point):
-        tag += " " + _("[Incomplete]")
-    return tag
+        return _("[Differential]") if complete else _("[Differential] [Incomplete]")
+    if (point or {}).get("is_root"):
+        return _("[Full · Initial]") if complete else _("[Full · Initial] [Incomplete]")
+    return _("[Full]") if complete else _("[Full] [Incomplete]")
 
 
 def recovery_point_base_text(point):
@@ -1790,8 +2218,10 @@ class Handler:
                     if len(checked_rows) == 0:
                         ErrorMessageModalPopup(
                             self.builder,
-                            "No source drive selected. Please select source "
-                            "drive to backup",
+                            _(
+                                "No source drive selected. Please select source "
+                                "drive to backup"
+                            ),
                         )
                     else:
                         selected_keys = []
@@ -1812,8 +2242,9 @@ class Handler:
                             ):
                                 ErrorMessageModalPopup(
                                     self.builder,
-                                    f"({key}) "
-                                    + "Backup of drives without a partition table *and* no filesystem is not yet supported by current version of Rescuezilla.\n\nSupport for this will be added in a future version.",
+                                    _(
+                                        "({drive}) Backup of drives without a partition table *and* no filesystem is not yet supported by current version of Rescuezilla.\n\nSupport for this will be added in a future version."
+                                    ).format(drive=key),
                                 )
                                 return
                             selected_keys.append(key)
@@ -1872,7 +2303,7 @@ class Handler:
                             )
                             has_atleast_one = True
                     if not has_atleast_one:
-                        ErrorMessageModalPopup(self.builder, "Nothing selected!")
+                        ErrorMessageModalPopup(self.builder, _("Nothing selected!"))
                     else:
                         active_drive_keys = list(
                             self.partitions_to_backup_by_drive.keys()
@@ -1940,7 +2371,7 @@ class Handler:
                         # TODO: Find best wording, then add to translation files
                         ErrorMessageModalPopup(
                             self.builder,
-                            "There already exists a folder with the same name: {folder}\n\nPlease select a different name for the backup image.".format(
+                            _("There already exists a folder with the same name: {folder}\n\nPlease select a different name for the backup image.").format(
                                 folder=", ".join(plan["existing_conflicts"])
                             ),
                         )
@@ -2066,7 +2497,7 @@ class Handler:
                         "restore_image_selection_treeselection"
                     )
                     if len(iters) == 0:
-                        ErrorMessageModalPopup(self.builder, "No image selected")
+                        ErrorMessageModalPopup(self.builder, _("No image selected"))
                     else:
                         # SeekZilla v2.3: a multi-point backup-set folder is
                         # restored from the recovery point chosen on Step 2
@@ -2088,13 +2519,13 @@ class Handler:
                         if image.is_needs_decryption:
                             ErrorMessageModalPopup(
                                 self.builder,
-                                "Ecryptfs encrypted images are not supported by current version of Rescuezilla.\n\nSupport for ecryptfs will be improved in a future version.\n\nHowever, as a temporary workaround, it is possible to carefully use the mount command line utility to decrypt the image, and then point Rescuezilla to this ecryptfs mount point and then use Rescuezilla to restore the image as normal.",
+                                _("Ecryptfs encrypted images are not supported by current version of Rescuezilla.\n\nSupport for ecryptfs will be improved in a future version.\n\nHowever, as a temporary workaround, it is possible to carefully use the mount command line utility to decrypt the image, and then point Rescuezilla to this ecryptfs mount point and then use Rescuezilla to restore the image as normal."),
                             )
                         else:
                             if isinstance(image, FogProjectImage):
                                 ErrorMessageModalPopup(
                                     self.builder,
-                                    "WARNING: Support for restoring images from FOG Project is still EXPERIMENTAL and NOT RECOMMENDED.\n\nWindows MBR and GPT disks will restore and boot fine.\n\nLinux environments using GRUB will restore fine BUT after booting GRUB they won't boot further. It looks like FOG might be modifying unique UUID identifiers etc.\n\nCompatibility with FOG Project images will be improved in a future version.",
+                                    _("WARNING: Support for restoring images from FOG Project is still EXPERIMENTAL and NOT RECOMMENDED.\n\nWindows MBR and GPT disks will restore and boot fine.\n\nLinux environments using GRUB will restore fine BUT after booting GRUB they won't boot further. It looks like FOG might be modifying unique UUID identifiers etc.\n\nCompatibility with FOG Project images will be improved in a future version."),
                                 )
                                 # Not returning here to allow user to continue.
                             self.current_page = Page.RESTORE_DESTINATION_DRIVE_SELECTION
@@ -2105,7 +2536,7 @@ class Handler:
                     )
                     if len(iters) == 0:
                         ErrorMessageModalPopup(
-                            self.builder, "Please select destination drive to mount"
+                            self.builder, _("Please select destination drive to mount")
                         )
                     else:
                         key = list_store.get(iters[0], 0)[0]
@@ -2114,7 +2545,7 @@ class Handler:
                         ]:
                             ErrorMessageModalPopup(
                                 self.builder,
-                                "Warning: Destination drive has a RAID member filesystem. Please make sure you understanding implications of this before continuing.",
+                                _("Warning: Destination drive has a RAID member filesystem. Please make sure you understanding implications of this before continuing."),
                             )
                         self.restore_destination_drive = key
                         if (
@@ -2126,7 +2557,7 @@ class Handler:
                             # TODO: Handle this situation more effectively than "startswith" on the device nodes.
                             ErrorMessageModalPopup(
                                 self.builder,
-                                "Destination device cannot be the same as source image device.",
+                                _("Destination device cannot be the same as source image device."),
                             )
                             return
                         # Set a nice description like "sdc: 8.00 GB (TOSHIBA USB DRV)
@@ -2164,7 +2595,7 @@ class Handler:
                             traceback.print_exc()
                             ErrorMessageModalPopup(
                                 self.builder,
-                                "Unable to initialize partition restore list:\n\n" + tb,
+                                _("Unable to initialize partition restore list:\n\n{error}").format(error=tb),
                             )
                         self.current_page = Page.RESTORE_DESTINATION_PARTITION_SELECTION
                         self.builder.get_object("restore_tabs").set_current_page(3)
@@ -2192,7 +2623,7 @@ class Handler:
                             has_atleast_one = True
                     if not has_atleast_one:
                         ErrorMessageModalPopup(
-                            self.builder, "Please select partitions to restore!"
+                            self.builder, _("Please select partitions to restore!")
                         )
                     else:
                         last_image_partition_key, last_image_partition_final_byte = (
@@ -2254,7 +2685,7 @@ class Handler:
                         "verify_image_selection_treeselection"
                     )
                     if len(iters) == 0:
-                        ErrorMessageModalPopup(self.builder, "No image selected")
+                        ErrorMessageModalPopup(self.builder, _("No image selected"))
                     else:
                         image_list = []
                         is_needs_decryption = False
@@ -2279,7 +2710,7 @@ class Handler:
                         if is_needs_decryption:
                             ErrorMessageModalPopup(
                                 self.builder,
-                                "Ecryptfs encrypted images are not supported by current version of Rescuezilla.\n\nSupport for ecryptfs will be improved in a future version.\n\nHowever, as a temporary workaround, it is possible to carefully use the mount command line utility to decrypt the image, and then point Rescuezilla to this ecryptfs mount point and then use Rescuezilla to restore the image as normal.",
+                                _("Ecryptfs encrypted images are not supported by current version of Rescuezilla.\n\nSupport for ecryptfs will be improved in a future version.\n\nHowever, as a temporary workaround, it is possible to carefully use the mount command line utility to decrypt the image, and then point Rescuezilla to this ecryptfs mount point and then use Rescuezilla to restore the image as normal."),
                             )
                         else:
                             self.current_page = Page.VERIFY_PROGRESS
@@ -2323,7 +2754,7 @@ class Handler:
                         ]:
                             ErrorMessageModalPopup(
                                 self.builder,
-                                "Backup of RAID member drives is not allowed. Choose another drive such as /dev/md0 or /dev/md127.",
+                                _("Backup of RAID member drives is not allowed. Choose another drive such as /dev/md0 or /dev/md127."),
                             )
                             return
                         elif (
@@ -2331,7 +2762,7 @@ class Handler:
                         ):
                             ErrorMessageModalPopup(
                                 self.builder,
-                                "Clone of drives without a partition table *and* no filesystem is not yet supported by current version of Rescuezilla.\n\nSupport for this will be added in a future version.",
+                                _("Clone of drives without a partition table *and* no filesystem is not yet supported by current version of Rescuezilla.\n\nSupport for this will be added in a future version."),
                             )
                             return
                         self.clone_source_drive_key = key
@@ -2383,7 +2814,7 @@ class Handler:
                         if self.clone_source_drive_key == self.clone_destination_drive:
                             ErrorMessageModalPopup(
                                 self.builder,
-                                "Destination device cannot be the same as source device.",
+                                _("Destination device cannot be the same as source device."),
                             )
                             return
                         # Set a nice description like "sdc: 8.00 GB (TOSHIBA USB DRV)
@@ -2418,7 +2849,7 @@ class Handler:
                             traceback.print_exc()
                             ErrorMessageModalPopup(
                                 self.builder,
-                                "Unable to initialize partition list:\n\n" + tb,
+                                _("Unable to initialize partition list:\n\n{error}").format(error=tb),
                             )
                             return
                         self.current_page = Page.CLONE_PARTITIONS_TO_CLONE_SELECTION
@@ -2447,7 +2878,7 @@ class Handler:
                             has_atleast_one = True
                     if not has_atleast_one:
                         ErrorMessageModalPopup(
-                            self.builder, "Please select partitions to clone!"
+                            self.builder, _("Please select partitions to clone!")
                         )
                     else:
                         last_image_partition_key, last_image_partition_final_byte = (
@@ -2509,7 +2940,7 @@ class Handler:
                         "image_explorer_image_selection_treeselection"
                     )
                     if len(iters) == 0:
-                        ErrorMessageModalPopup(self.builder, "No image selected")
+                        ErrorMessageModalPopup(self.builder, _("No image selected"))
                     else:
                         # SeekZilla v2.3: mount the recovery point chosen on
                         # Step 2 (default: the newest Full point).
@@ -2527,12 +2958,12 @@ class Handler:
                         if image.image_format == "FSARCHIVER_FORMAT":
                             ErrorMessageModalPopup(
                                 self.builder,
-                                "FSArchiver images cannot be mounted with Image Explorer with the current version of Rescuezilla. But FSArchiver images CAN be restored with the current version of Rescuezilla.\n\nSupport for exploring FSArchiver images may be added in a future version.",
+                                _("FSArchiver images cannot be mounted with Image Explorer with the current version of Rescuezilla. But FSArchiver images CAN be restored with the current version of Rescuezilla.\n\nSupport for exploring FSArchiver images may be added in a future version."),
                             )
                         elif image.is_needs_decryption:
                             ErrorMessageModalPopup(
                                 self.builder,
-                                "Ecryptfs encrypted images are not supported by current version of Rescuezilla.\n\nSupport for ecryptfs will be improved in a future version.\n\nHowever, as a temporary workaround, it is possible to carefully use the mount command line utility to decrypt the image, and then point Rescuezilla to this ecryptfs mount point and then use Rescuezilla to access the image as normal.",
+                                _("Ecryptfs encrypted images are not supported by current version of Rescuezilla.\n\nSupport for ecryptfs will be improved in a future version.\n\nHowever, as a temporary workaround, it is possible to carefully use the mount command line utility to decrypt the image, and then point Rescuezilla to this ecryptfs mount point and then use Rescuezilla to access the image as normal."),
                             )
                         else:
                             self.current_page = Page.IMAGE_EXPLORER_PARTITION_MOUNT
@@ -2550,7 +2981,7 @@ class Handler:
                                 tb = traceback.format_exc()
                                 traceback.print_exc()
                                 ErrorMessageModalPopup(
-                                    self.builder, "Unable to process image " + tb
+                                    self.builder, _("Unable to process image {error}").format(error=tb)
                                 )
                 elif self.current_page == Page.IMAGE_EXPLORER_PARTITION_MOUNT:
                     self.has_prior_summary_page = True
@@ -3315,7 +3746,7 @@ class Handler:
                 self.mount_partition_selection_treeselection_id_dict[self.mode]
             )
             if len(iters) == 0:
-                ErrorMessageModalPopup(self.builder, "Please select drive to mount")
+                ErrorMessageModalPopup(self.builder, _("Please select drive to mount"))
             else:
                 # Get first column (which is hidden/invisible) containing the drive shortdevname (eg, 'sda')
                 selected_partition_key = list_store.get(iters[0], 0)[0]
@@ -4204,10 +4635,10 @@ class Handler:
             batch_label.set_xalign(0.0)
             batch_label.set_line_wrap(True)
             batch_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-            batch_button = Gtk.Button(label=_("Build All Missing Indexes (.rzbhash)..."))
+            batch_button = Gtk.Button(label=_("Build All Missing Indexes…"))
             batch_button.set_tooltip_text(
                 _(
-                    "Read the differential bases of every drive (read-only) and create their missing Info-bhash-<partition>.rzbhash index files."
+                    "Read the differential base of every drive (read-only) and create its missing index files (Info-bhash-<partition>.rzbhash)."
                 )
             )
             batch_box.pack_start(batch_label, True, True, 0)
@@ -4272,6 +4703,7 @@ class Handler:
             self._hide_legacy_backup_step4_table(container)
             self._compact_backup_step4_labels()
             self._init_backup_step4_fit_to_viewport()
+            self._install_backup_step4_css()
             self._rebuild_backup_set_cards()
         except Exception:
             traceback.print_exc()
@@ -4633,8 +5065,35 @@ class Handler:
             self._bset_rebuilding = False
         self._update_backup_set_widgets()
 
+    @staticmethod
+    def _add_css_class(widget, *names):
+        """Add CSS classes (real GTK only; the fake test widgets have no style context)."""
+        try:
+            context = widget.get_style_context()
+        except AttributeError:
+            return
+        for name in names:
+            if name:
+                context.add_class(name)
+
+    def _install_backup_step4_css(self):
+        """Timeline blocks and status tags (installed once per screen; real GTK only)."""
+        if getattr(Handler, "_bset_css_installed", False) or not hasattr(Gtk, "CssProvider"):
+            return
+        try:
+            from gi.repository import Gdk
+
+            provider = Gtk.CssProvider()
+            provider.load_from_data(SEEKZILLA_STEP4_CSS.encode("utf-8"))
+            Gtk.StyleContext.add_provider_for_screen(
+                Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
+            Handler._bset_css_installed = True
+        except Exception:
+            traceback.print_exc()
+
     def _build_backup_set_card(self, index, dk):
-        """One Gtk.Frame per source drive with its own radio group."""
+        """One Gtk.Frame per source drive: its options (own radio group) + timeline."""
         esc = GObject.markup_escape_text
         entries = (self.bset_entries_by_drive or {}).get(dk) or []
         choice = (self.bset_choices or {}).get(dk) or {"action": "new_full", "set_dir": None}
@@ -4644,44 +5103,30 @@ class Handler:
         for key in ("model", "capacity"):
             if meta.get(key):
                 title_bits.append(str(meta[key]))
-        title_bits.append(_("{count} partition(s) selected").format(count=len(parts)))
+        title_bits.append(_("Partitions selected: {count}").format(count=len(parts)))
 
         frame = Gtk.Frame()
         title = Gtk.Label()
         title.set_markup("<b>" + esc(" · ".join(title_bits)) + "</b>")
         title.set_ellipsize(Pango.EllipsizeMode.END)
         frame.set_label_widget(title)
-        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         vbox.set_border_width(6)
 
         radios = collections.OrderedDict()
         build_buttons = collections.OrderedDict()
-        tag_labels = collections.OrderedDict()
-        timeline_labels = collections.OrderedDict()
+        tag_boxes = collections.OrderedDict()
+        tag_texts = collections.OrderedDict()
+        summary_labels = collections.OrderedDict()
         diff_disabled = set()
 
-        new_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         radio_new = Gtk.RadioButton.new_with_label_from_widget(
-            None, _("New Folder (Full Backup)")
+            None, _("New backup folder (full backup)")
         )
         radio_new.set_tooltip_text(
-            _("Create a new backup-set folder with a full backup of this drive.")
+            _("Create a new backup folder with a Full backup of this drive.")
         )
-        new_hint = Gtk.Label()
-        new_hint.set_markup(
-            "<small>"
-            + esc(
-                _(
-                    "creates a new backup-set folder (full backup with seekable .rzidx + block-hash .rzbhash)"
-                )
-            )
-            + "</small>"
-        )
-        new_hint.set_xalign(0.0)
-        new_hint.set_ellipsize(Pango.EllipsizeMode.END)
-        new_row.pack_start(radio_new, False, False, 0)
-        new_row.pack_start(new_hint, True, True, 0)
-        vbox.pack_start(new_row, False, False, 0)
+        vbox.pack_start(radio_new, False, False, 0)
         radios[("new_full", None)] = radio_new
         radio_new.connect("toggled", self._on_backup_set_radio_toggled, dk, "new_full", None)
 
@@ -4691,7 +5136,7 @@ class Handler:
                 "<i>"
                 + esc(
                     _(
-                        "No existing backup-set folder of this drive was found in the destination folder."
+                        "No existing backup folder of this drive was found in the destination folder."
                     )
                 )
                 + "</i>"
@@ -4706,67 +5151,78 @@ class Handler:
             set_dir = entry.get("set_dir")
             is_latest = not latest_marked and not entry.get("drifted")
             latest_marked = latest_marked or is_latest
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            row.set_margin_top(4)
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            row.set_margin_top(3)
             name_label = Gtk.Label()
             name_label.set_markup("<b>" + esc(entry.get("set_name") or "?") + "</b>")
             name_label.set_xalign(0.0)
             name_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
             name_label.set_margin_start(6)
             name_label.set_tooltip_text(set_dir or "")
-            tag_label = Gtk.Label(label=backup_set_status_tag(entry, is_latest=is_latest))
-            tag_label.set_xalign(0.0)
-            tag_label.set_ellipsize(Pango.EllipsizeMode.END)
+            tags_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            texts = []
+            for text, style, tip in backup_set_status_tags(entry, is_latest=is_latest):
+                pill = Gtk.Label(label=text)
+                pill.set_tooltip_text(tip or text)
+                self._add_css_class(pill, "rz-tag", "rz-tag-" + style)
+                tags_box.pack_start(pill, False, False, 0)
+                texts.append(text)
             radio_diff = Gtk.RadioButton.new_with_label_from_widget(
                 radio_new, _("Differential")
             )
             radio_diff.set_tooltip_text(
-                _("Add a differential point to snapshots/ (base: {base}).").format(
+                _("Save only the changes since {base} into snapshots/ of this folder.").format(
                     base=backup_set_base_label(entry)
                 )
             )
             diff_reason = backup_set_diff_disabled_reason(entry)
             if diff_reason:
                 radio_diff.set_tooltip_text(
-                    _("Differential is not possible: {reason}. Choose Full or New Folder.").format(
+                    _("Only the changes cannot be saved into this folder: {reason}. Choose Full or New backup folder.").format(
                         reason=diff_reason
                     )
                 )
             radio_full = Gtk.RadioButton.new_with_label_from_widget(radio_new, _("Full"))
             radio_full.set_tooltip_text(
-                _("Add a new full point to snapshots/ of this folder (timeline is kept).")
+                _("Add a new Full point to snapshots/ of this folder (its earlier backups are kept).")
             )
-            button = Gtk.Button(label=_("Build Index (.rzbhash)..."))
+            index_state = backup_set_index_state(entry)["state"]
+            button = Gtk.Button(
+                label=_("Continue Building Index…")
+                if index_state == "partial"
+                else _("Build Index…")
+            )
             button.set_tooltip_text(
                 _(
-                    "Read {base} (read-only) and create its missing Info-bhash-<partition>.rzbhash index files."
+                    "Read {base} (read-only) and create its missing index files (Info-bhash-<partition>.rzbhash)."
                 ).format(base=backup_set_base_label(entry))
             )
             button.set_no_show_all(True)
-            # [name] [status tag ......] [Build Index] (o) Differential (o) Full
+            # [name] [tags ......] [Build Index…] (o) Differential (o) Full
             row.pack_start(name_label, False, True, 0)
-            row.pack_start(tag_label, True, True, 0)
+            row.pack_start(tags_box, True, True, 0)
             row.pack_start(button, False, False, 0)
             row.pack_start(radio_diff, False, False, 0)
             row.pack_start(radio_full, False, False, 0)
             button.connect("clicked", self._on_build_set_index_clicked, dk, set_dir)
             vbox.pack_start(row, False, False, 0)
 
-            timeline = Gtk.Label()
-            timeline.set_markup("<small>" + esc(backup_set_timeline_text(entry)) + "</small>")
-            timeline.set_xalign(0.0)
-            timeline.set_ellipsize(Pango.EllipsizeMode.END)
-            timeline.set_margin_start(28)
-            timeline.set_tooltip_text(backup_set_timeline_text(entry, max_points=1000))
-            vbox.pack_start(timeline, False, False, 0)
+            summary = Gtk.Label()
+            summary.set_markup("<small>" + esc(backup_set_summary_line(entry)) + "</small>")
+            summary.set_xalign(0.0)
+            summary.set_ellipsize(Pango.EllipsizeMode.END)
+            summary.set_margin_start(28)
+            summary.set_no_show_all(True)
+            vbox.pack_start(summary, False, False, 0)
 
             radios[("existing_diff", set_dir)] = radio_diff
             radios[("existing_full", set_dir)] = radio_full
             if diff_reason:
                 diff_disabled.add(set_dir)
             build_buttons[set_dir] = button
-            tag_labels[set_dir] = tag_label
-            timeline_labels[set_dir] = timeline
+            tag_boxes[set_dir] = tags_box
+            tag_texts[set_dir] = texts
+            summary_labels[set_dir] = summary
             radio_diff.connect(
                 "toggled", self._on_backup_set_radio_toggled, dk, "existing_diff", set_dir
             )
@@ -4774,11 +5230,21 @@ class Handler:
                 "toggled", self._on_backup_set_radio_toggled, dk, "existing_full", set_dir
             )
 
+        # Timeline of the selected option + what happens to each partition.
+        timeline_title = Gtk.Label()
+        timeline_title.set_xalign(0.0)
+        timeline_title.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        timeline_title.set_margin_top(6)
+        vbox.pack_start(timeline_title, False, False, 0)
+        timeline_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        timeline_box.set_margin_start(6)
+        vbox.pack_start(timeline_box, False, False, 0)
         plan_label = Gtk.Label()
         plan_label.set_xalign(0.0)
         plan_label.set_line_wrap(True)
         plan_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        plan_label.set_margin_top(6)
+        plan_label.set_margin_top(2)
+        plan_label.set_margin_start(6)
         vbox.pack_start(plan_label, False, False, 0)
         frame.add(vbox)
 
@@ -4791,8 +5257,12 @@ class Handler:
             "title": title,
             "radios": radios,
             "build_buttons": build_buttons,
-            "tag_labels": tag_labels,
-            "timeline_labels": timeline_labels,
+            "tag_boxes": tag_boxes,
+            "tag_texts": tag_texts,
+            "summary_labels": summary_labels,
+            "timeline_title": timeline_title,
+            "timeline_box": timeline_box,
+            "timeline_model": None,
             "plan_label": plan_label,
             # set_dirs whose Differential radio can never be used (not indexable)
             "diff_disabled": diff_disabled,
@@ -4812,100 +5282,119 @@ class Handler:
         self._bset_user_choice_drives.add(dk)
         self._update_backup_set_widgets()
 
-    def _backup_set_plan_markup(self, dk):
-        """Single-drive execution plan shown at the bottom of each card."""
+    def _backup_set_card_view(self, dk):
+        """(timeline model or None, title text, plan markup) of one card (pure UI text)."""
         esc = GObject.markup_escape_text
         choice = (self.bset_choices or {}).get(dk) or {"action": "new_full"}
         action = choice.get("action", "new_full")
         parts = (getattr(self, "partitions_to_backup_by_drive", None) or {}).get(dk) or {}
-        count = len(parts)
-        prefix = "<b>" + esc(_("Plan:")) + "</b> "
         if (getattr(self, "bset_scan", None) or {}).get("destination_problem"):
-            return prefix + "<b>" + esc(
-                _("nothing can be saved in this destination folder (see the message above).")
+            return None, "", "<b>" + esc(
+                _("Nothing can be saved in this destination folder (see the message above).")
             ) + "</b>"
+        entry = None
+        if action != "new_full":
+            entry = find_backup_set_entry(
+                (self.bset_entries_by_drive or {}).get(dk), choice.get("set_dir")
+            )
+        if entry is None:
+            action = "new_full"
+        model = backup_set_timeline_model(entry, action, max_points=SEEKZILLA_TIMELINE_MAX_POINTS)
         if action == "new_full":
-            return prefix + esc(
-                _(
-                    "new folder in {parent} (named on Step 5) · {count} partition(s) FULL with .rzidx + .rzbhash"
-                ).format(parent=self._get_backup_parent_dir() or "?", count=count)
-            )
-        entry = find_backup_set_entry((self.bset_entries_by_drive or {}).get(dk), choice.get("set_dir"))
-        set_name = (entry or {}).get("set_name") or "?"
-        if action == "existing_full":
-            return prefix + esc(
-                _(
-                    "{name}/snapshots/<Step 5 name>-full · {count} partition(s) FULL (new restore point; existing timeline kept)"
-                ).format(name=set_name, count=count)
-            )
-        if entry is not None and entry.get("drifted"):
-            return prefix + "<b>" + esc(
-                _(
-                    "Differential is not possible: device name changed ({old} -> {new}). Choose Full or New Folder."
-                ).format(
-                    old=entry.get("base_drive_name") or "?",
-                    new=re.sub(r"^/dev/", "", str(dk)),
-                )
-            ) + "</b>"
-        if entry is not None and entry.get("has_complete_full") is False:
-            return prefix + "<b>" + esc(
-                _(
-                    "Differential is not possible: {reason}. Choose Full or New Folder."
-                ).format(reason=entry.get("not_ready_reason") or "?")
-            ) + "</b>"
-        if entry is not None and entry.get("not_indexable_reason"):
-            return prefix + "<b>" + esc(
-                _(
-                    "Differential is not possible: {reason}. Choose Full or New Folder."
-                ).format(reason=entry.get("not_indexable_reason"))
-            ) + "</b>"
-        try:
-            preview = build_differential_partition_preview(
-                [dk], {dk: parts}, (entry or {}).get("preview_candidate")
-            )
-        except Exception:
-            traceback.print_exc()
-            preview = None
-        bits = [
-            _("{name}/snapshots/<Step 5 name>-diff").format(name=set_name),
-            _("Base: {base}").format(base=backup_set_base_label(entry)),
-        ]
-        if preview is not None:
-            bits.append(_("{n} DIFF").format(n=preview["diff_count"]))
-            bits.append(_("{n} FULL").format(n=preview["full_count"]))
-            if preview["pending_bhash_count"]:
-                bits.append(
-                    _("{n} waiting for .rzbhash").format(n=preview["pending_bhash_count"])
-                )
-            new_parts = [
-                p["short_part"]
-                for d in preview["drives"]
-                for p in d["partitions"]
-                if p["reason"].startswith("not in base")
-            ]
-            if new_parts:
-                bits.append(
-                    _("new partition(s) saved as full: {parts}").format(
-                        parts=", ".join(new_parts)
+            title = _("Timeline: new backup folder")
+        else:
+            title = _("Timeline of {folder}").format(folder=entry.get("set_name") or "?")
+        lines = []
+        blocked = backup_set_blocked_text(entry, dk) if action == "existing_diff" else ""
+        if blocked:
+            lines.append("<b>" + esc(blocked) + "</b>")
+        else:
+            notice, blocking = "", False
+            if action == "existing_diff":
+                notice, blocking = backup_set_index_notice(entry, self._format_bytes)
+            if blocking:
+                # Next is refused until the index exists: say that first.
+                lines.append("<b>" + esc(notice) + "</b>")
+                lines.append(
+                    esc(
+                        _(
+                            "Once the index is built, this backup saves only the changes since the Full backup of {date}."
+                        ).format(
+                            date=(model.get("base") or {}).get("display_time")
+                            or entry.get("latest_full_display")
+                            or "?"
+                        )
                     )
                 )
-        text = prefix + esc(" · ".join(bits))
-        if entry is not None and not entry.get("has_any_bhash"):
-            text += "\n<b>" + esc(
-                _(
-                    "The base has no .rzbhash index yet: click 'Build Index (.rzbhash)...' or choose Full / New Folder."
+            else:
+                # A partly indexed base: its notice is the key information of
+                # the card, so it comes first (like the blocking notice above).
+                if notice:
+                    lines.append(esc(notice))
+                lines.append(esc(model["explanation"]))
+            try:
+                plan = backup_set_partition_plan(
+                    dk, action, entry, parts, parent_dir=self._get_backup_parent_dir()
                 )
-            ) + "</b>"
-        elif entry is not None and entry.get("needs_bhash"):
-            text += "\n" + esc(
-                _(
-                    "{count} partition(s) of the base are not indexed yet ({size} to read): click 'Build Index (.rzbhash)...', otherwise they are saved as full."
-                ).format(
-                    count=entry.get("missing_bhash_count", 0),
-                    size=self._format_bytes(entry.get("missing_bhash_bytes", 0)),
-                )
-            )
-        return text
+            except Exception:
+                traceback.print_exc()
+                plan = None
+            if plan is not None:
+                lines.extend("• " + esc(line) for line in plan["lines"])
+                lines.append("<small>" + esc(plan["saved_to"]) + "</small>")
+        return model, title, "\n".join(lines)
+
+    def _backup_set_plan_markup(self, dk):
+        """Text below the timeline of a card (explanation, index notice, partitions)."""
+        return self._backup_set_card_view(dk)[2]
+
+    def _render_timeline_blocks(self, box, model):
+        """Draw the timeline `model` (backup_set_timeline_model) into the HBox `box`."""
+        esc = GObject.markup_escape_text
+        for child in list(box.get_children()):
+            box.remove(child)
+            child.destroy()
+        if not model:
+            return
+        for i, block in enumerate(model["blocks"]):
+            if i:
+                arrow = Gtk.Label(label="→")
+                self._add_css_class(arrow, "rz-tl-arrow")
+                box.pack_start(arrow, False, False, 0)
+            event = Gtk.EventBox()
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            inner.set_border_width(4)
+            kind = block["kind"]
+            classes = ["rz-tl-block"]
+            if kind == "this":
+                classes.append("rz-tl-this")
+            elif kind in ("older", "gap"):
+                classes.append("rz-tl-older")
+            elif block.get("is_base"):
+                classes.append("rz-tl-base")
+            elif not block.get("complete", True):
+                classes.append("rz-tl-incomplete")
+            self._add_css_class(event, *classes)
+            top = Gtk.Label()
+            top.set_markup("<b>" + esc(block["time_text"]) + "</b>")
+            inner.pack_start(top, False, False, 0)
+            if block.get("type_text"):
+                inner.pack_start(Gtk.Label(label=block["type_text"]), False, False, 0)
+            if block.get("is_base"):
+                base = Gtk.Label()
+                base.set_markup("<small><b>" + esc(_("Base")) + "</b></small>")
+                inner.pack_start(base, False, False, 0)
+            point = block.get("point") or {}
+            if point.get("path"):
+                tip = point["path"]
+                if point.get("complete") is False and point.get("incomplete_reason"):
+                    tip += "\n" + _("Incomplete: {reason}").format(
+                        reason=point["incomplete_reason"]
+                    )
+                event.set_tooltip_text(tip)
+            event.add(inner)
+            box.pack_start(event, False, False, 0)
+        box.show_all()
 
     def _update_backup_set_widgets(self):
         esc = GObject.markup_escape_text
@@ -4913,6 +5402,7 @@ class Handler:
         needs_drives = []
         for dk, card in (getattr(self, "bset_cards", None) or {}).items():
             entries = (self.bset_entries_by_drive or {}).get(dk) or []
+            choice = (self.bset_choices or {}).get(dk) or {}
             for set_dir, button in card["build_buttons"].items():
                 entry = find_backup_set_entry(entries, set_dir)
                 show = bool(entry and entry.get("missing_images") and not entry.get("drifted"))
@@ -4921,8 +5411,17 @@ class Handler:
             for (action, set_dir), radio in card["radios"].items():
                 disabled = action == "existing_diff" and set_dir in card.get("diff_disabled", ())
                 radio.set_sensitive(not building and not disabled)
-            card["plan_label"].set_markup(self._backup_set_plan_markup(dk))
-            choice = (self.bset_choices or {}).get(dk) or {}
+            # Not selected folders: one summary line; the selected one has the timeline.
+            selected_dir = choice.get("set_dir") if choice.get("action") != "new_full" else None
+            for set_dir, summary in (card.get("summary_labels") or {}).items():
+                summary.set_visible(set_dir != selected_dir)
+            model, title, markup = self._backup_set_card_view(dk)
+            card["timeline_model"] = model
+            card["timeline_title"].set_markup("<small><b>" + esc(title) + "</b></small>")
+            card["timeline_title"].set_visible(bool(model))
+            self._render_timeline_blocks(card["timeline_box"], model)
+            card["timeline_box"].set_visible(bool(model))
+            card["plan_label"].set_markup(markup)
             if choice.get("action") == "existing_diff":
                 entry = find_backup_set_entry(entries, choice.get("set_dir"))
                 if entry and entry.get("missing_images") and not entry.get("drifted"):
@@ -4934,9 +5433,9 @@ class Handler:
                 self.bset_batch_label.set_markup(
                     "<b>"
                     + esc(
-                        _(
-                            "{count} drive(s) use a differential base with missing .rzbhash index files: {drives}"
-                        ).format(count=len(needs_drives), drives=", ".join(needs_drives))
+                        _("The index of the base backup is missing for: {drives}").format(
+                            drives=", ".join(needs_drives)
+                        )
                     )
                     + "</b>"
                 )
@@ -4952,17 +5451,17 @@ class Handler:
         if footer is not None:
             scan = getattr(self, "bset_scan", None) or {}
             text = _(
-                "Default: Differential into the newest matching backup-set folder of each drive (New Folder when none matches). Folders are matched to each drive by partition UUID (blkid.list), drive name and model/size."
+                "By default each drive saves only its changes into its newest backup folder (a new backup folder when none matches). Folders are matched to each drive by partition UUID, drive name and model/size."
             )
             other = int(scan.get("other_backups_count") or 0)
             if other:
                 text += " " + _(
-                    "Automatically filtered out {count} backup folder(s) of other computers / other drives."
+                    "Backup folders of other computers or drives are not listed: {count}."
                 ).format(count=other)
             legacy = int(scan.get("legacy_flat_diff_count") or 0)
             if legacy:
                 text += " " + _(
-                    "{count} older flat differential folder(s) (v2.0-v2.2) remain restorable from Restore / Verify."
+                    "Older v2.0-v2.2 differential folders stay restorable from Restore / Verify: {count}."
                 ).format(count=legacy)
             footer.set_markup("<small>" + esc(text) + "</small>")
 
@@ -5090,7 +5589,7 @@ class Handler:
             ErrorMessageModalPopup(
                 self.builder,
                 _(
-                    "Cannot create the .rzbhash index: the base backup folder is read-only (or not writable):\n\n{folders}\n\nNothing was changed. Choose Full or New Folder (Full Backup), or a base backup on a writable drive."
+                    "Cannot build the index: the base backup folder is read-only (or not writable):\n\n{folders}\n\nNothing was changed. Choose Full or New backup folder, or a base backup on a writable drive."
                 ).format(folders="\n".join(read_only)),
             )
             return
@@ -5102,9 +5601,9 @@ class Handler:
                 except OSError:
                     pass
         message = _(
-            "Build the differential base index for {count} partition(s) ({size} of backup data to read) in:\n\n{folders}\n\nOriginal backup split files are opened read-only and never modified. Only Info-bhash-<part>.rzbhash sidecar files will be created."
+            "Partitions to index: {parts}\nBackup data to read: {size}\nIn:\n{folders}\n\nYour backup files are only read, never changed; only small index files (Info-bhash-<partition>.rzbhash) are added. You can cancel at any time: finished partitions keep their index."
         ).format(
-            count=len(work),
+            parts=", ".join(img.short_part for _dk, _b, img in work),
             size=self._format_bytes(total_bytes),
             folders="\n".join(base_dirs),
         )
@@ -5113,7 +5612,7 @@ class Handler:
             modal=True,
             message_type=Gtk.MessageType.QUESTION,
             buttons=Gtk.ButtonsType.OK_CANCEL,
-            text=_("Build Base Index (.rzbhash)?"),
+            text=_("Build the index of the base backup?"),
         )
         dialog.format_secondary_text(message)
         try:
@@ -5143,7 +5642,7 @@ class Handler:
             ),
         }
         dialog = Gtk.Dialog(
-            title=_("Building differential base index (.rzbhash)"),
+            title=_("Building the index of the base backup"),
             transient_for=self._get_builder_object("main_window"),
             modal=True,
         )
@@ -5287,27 +5786,58 @@ class Handler:
             )
         # Same destination folder: the choices are kept and the cards now show Ready.
         self.refresh_backup_set_cards(preserve_selection=True)
-        summary = _("Built {built} .rzbhash index file(s).").format(built=len(state["built"]))
+        none = _("none")
+        sentences = [
+            _("Index built for: {parts}.").format(parts=", ".join(state["built"]) or none)
+        ]
         if state["skipped"]:
-            summary += " " + _("Skipped (not Partclone v0002): {parts}.").format(
-                parts=", ".join(state["skipped"])
+            sentences.append(
+                _("Could not be indexed (not Partclone v0002): {parts}.").format(
+                    parts=", ".join(state["skipped"])
+                )
             )
+        cancel_info = None
         if state["cancelled"]:
-            summary += " " + _("Cancelled: the remaining partitions were not indexed.")
+            cancel_info = bhash_build_cancel_summary(
+                state["work"], state["built"], state["skipped"], state["errors"]
+            )
+            sentences.append(
+                _("Index building was cancelled; not finished: {parts}.").format(
+                    parts=", ".join(cancel_info["left"]) or none
+                )
+            )
+        summary = " ".join(sentences)
         if state["errors"]:
             ErrorMessageModalPopup(
                 self.builder,
-                summary
-                + "\n\n"
-                + _("Errors (these partitions will be saved as full):")
-                + "\n"
-                + "\n".join(state["errors"]),
+                _("{summary}\n\nErrors (these partitions are saved as a full copy):\n{errors}").format(
+                    summary=summary, errors="\n".join(state["errors"])
+                ),
             )
+        elif cancel_info is not None:
+            self._show_bhash_cancel_summary(cancel_info)
         status = getattr(self, "bset_status_label", None)
         if status is not None:
             status.set_text(summary)
             status.set_visible(True)
         return False
+
+    def _show_bhash_cancel_summary(self, info):
+        """Short non-blocking note after Build Index was cancelled (what is kept / left)."""
+        try:
+            dialog = Gtk.MessageDialog(
+                transient_for=self._get_builder_object("main_window"),
+                modal=True,
+                message_type=Gtk.MessageType.INFO,
+                buttons=Gtk.ButtonsType.OK,
+                text=info["title"],
+            )
+            dialog.format_secondary_text(info["text"])
+            dialog.connect("response", lambda d, *_a: d.destroy())
+            dialog.show()
+            self._bhash_cancel_dialog = dialog
+        except Exception:
+            traceback.print_exc()
 
     # ------------------------------------------------------------------
     # SeekZilla v2.3: Backup Step 5 naming + live destination preview
@@ -5359,9 +5889,9 @@ class Handler:
             lines.append("<b>" + esc(error) + "</b>")
         else:
             tags = {
-                "new_full": _("New Folder"),
+                "new_full": _("New backup folder"),
                 "existing_full": _("Full"),
-                "existing_diff": _("Diff"),
+                "existing_diff": _("Differential"),
             }
             conflicts = {os.path.normpath(p) for p in plan["existing_conflicts"]}
             for dk, dest in plan["dest_dirs_by_drive"].items():
@@ -5375,7 +5905,9 @@ class Handler:
                 lines.append(
                     "<small>"
                     + esc(
-                        _("{dk}: differential base = {base}").format(dk=dk, base=base)
+                        _("{dk}: only the changes since this base backup are saved: {base}").format(
+                            dk=dk, base=base
+                        )
                     )
                     + "</small>"
                 )
@@ -5391,7 +5923,7 @@ class Handler:
                 )
         label.set_markup("\n".join(lines))
 
-    def _backup_choice_lines(self):
+    def _backup_choice_lines(self, indexed=False):
         """[(drive_key, description)] of the confirmed Step 4 choices (Step 7)."""
         choices = getattr(self, "bset_confirmed_choices", None)
         if not choices:
@@ -5403,7 +5935,7 @@ class Handler:
                 (getattr(self, "bset_entries_by_drive", None) or {}).get(dk),
                 choice.get("set_dir"),
             )
-            lines.append((dk, backup_set_choice_description(choice, entry)))
+            lines.append((dk, backup_set_choice_description(choice, entry, indexed=indexed)))
         return lines
 
     def get_backup_mode_markup(self):
@@ -5413,18 +5945,14 @@ class Handler:
         selection = getattr(self, "diff_selection", None)
         compression_format = (getattr(self, "compression_dict", None) or {}).get("format")
         indexed = compression_format in ("zstd", "gzip")
-        choice_lines = self._backup_choice_lines()
+        choice_lines = self._backup_choice_lines(indexed=indexed)
         if choice_lines:
-            rendered = []
-            for dk, desc in choice_lines:
-                if desc.startswith("New backup-set folder") and indexed:
-                    desc += " · " + _("Seekable Index + 1 MiB Block-Hash")
-                rendered.append(desc if len(choice_lines) == 1 else dk + ": " + desc)
-            if len(rendered) == 1:
-                text = "<b>" + heading + "</b> " + esc(rendered[0])
+            if len(choice_lines) == 1:
+                text = "<b>" + heading + "</b> " + esc(choice_lines[0][1])
             else:
                 text = "<b>" + heading + "</b>\n" + "\n".join(
-                    "    " + esc(line) for line in rendered
+                    "    " + esc(_("{drive}: {description}").format(drive=dk, description=desc))
+                    for dk, desc in choice_lines
                 )
         elif selection is None:
             mode = _("Full (Seekable Index + 1 MiB Block-Hash)") if indexed else _("Full")
@@ -5444,7 +5972,7 @@ class Handler:
         if not indexed:
             text += "\n" + esc(
                 _(
-                    "Differential backup requires zstd or gzip compression; partitions will be saved as full images."
+                    "Saving only the changes requires zstd or gzip compression; every partition is saved as a full copy."
                 )
             )
             return text
@@ -5456,10 +5984,9 @@ class Handler:
         if preview is not None:
             text += (
                 "\n<b>"
-                + esc(_("Per-partition plan (differential drives):"))
-                + "</b>\n<tt>"
+                + esc(_("What is saved for each partition (differential drives):"))
+                + "</b>\n"
                 + esc(preview["summary_text"])
-                + "</tt>"
             )
         return text
 
@@ -5697,7 +6224,7 @@ class Handler:
         # FIXME: Overhaul network share handling.
         ErrorMessageModalPopup(
             self.builder,
-            "Search network function is disabled and will be re-introduced in the next version.\n\nPlease enter the network details manually.",
+            _("Search network function is disabled and will be re-introduced in the next version.\n\nPlease enter the network details manually."),
         )
 
     def partition_selection_changed(self, treeselection):
@@ -5707,9 +6234,10 @@ class Handler:
         if shutil.which("xdg-open") is None:
             ErrorMessageModalPopup(
                 self.builder,
-                "Cannot launch file manager using xdg-open."
-                "Please manually navigate to the following path using a file manager: "
-                + IMAGE_EXPLORER_DIR,
+                _(
+                    "Cannot launch file manager using xdg-open. "
+                    "Please manually navigate to the following path using a file manager: {path}"
+                ).format(path=IMAGE_EXPLORER_DIR),
             )
         else:
             target_user = "ubuntu"
@@ -5749,11 +6277,11 @@ class Handler:
             selected_partition_key
         )
         if image_type == "swap":
-            error_message += "Swap partitions cannot be mounted.\n"
+            error_message += _("Swap partitions cannot be mounted.") + "\n"
         elif image_type == "missing":
             # This shouldn't be printed because missing partitions should being filtered out.
             error_message += (
-                "There are no saved image associated with this partition {key}.".format(
+                _("There are no saved image associated with this partition {key}.").format(
                     key=selected_partition_key
                 )
                 + "\n\n"
@@ -5763,7 +6291,7 @@ class Handler:
                 + "\n"
             )
         if compression is None:
-            error_message += "Could not extract image compression.\n"
+            error_message += _("Could not extract image compression.") + "\n"
         if error_message != "":
             ErrorMessageModalPopup(self.builder, error_message)
             return

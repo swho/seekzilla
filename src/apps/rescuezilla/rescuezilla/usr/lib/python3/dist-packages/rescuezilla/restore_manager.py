@@ -2172,7 +2172,9 @@ class RestoreManager:
                 _(
                     "Error restoring partition {image_key} to {destination_partition}."
                 ).format(image_key=image_key, destination_partition=dest_key)
-                + " (differential backup)\n"
+                + " "
+                + _("(differential backup)")
+                + "\n"
             )
             if self.logger is not None:
                 self.logger.write(partition_summary + details + "\n")
@@ -2194,13 +2196,12 @@ class RestoreManager:
         restore_binary = fmt_dict.get("binary", "partclone." + str(fmt_dict.get("filesystem")))
         if shutil.which(restore_binary) is None:
             return _fail(
-                "Cannot restore "
-                + dest_key
-                + ": "
-                + restore_binary
-                + ": Not found\n\nPartition "
-                + image_key
-                + " cannot be restored unless this utility is installed."
+                _(
+                    "Cannot restore {destination_partition}: {binary}: Not found\n\n"
+                    "Partition {image_key} cannot be restored unless this utility is installed."
+                ).format(
+                    destination_partition=dest_key, binary=restore_binary, image_key=image_key
+                )
             )
         valid_filename_dest_key = re.sub("/", "-", dest_key)
         log_filepath = (
@@ -2239,7 +2240,10 @@ class RestoreManager:
                     synth_cmd_list, restore_command_list, env, synth_stderr_file
                 )
             except OSError as exc:
-                return _fail("Unable to start: " + flat_command_string + "\n" + str(exc))
+                return _fail(
+                    _("Unable to start: {command}").format(command=flat_command_string)
+                    + "\n" + str(exc)
+                )
             # Registered so cancel_restore() terminates the synthesizer too.
             self.proc[synth_key] = synth_proc
             self.proc[restore_key] = restore_proc
@@ -2304,12 +2308,10 @@ class RestoreManager:
                 # must always be surfaced: the partition content is NOT valid.
                 details += describe_rzdiff_synth_failure(synth_rc, synth_stderr) + "\n\n"
             details += (
-                "The command used internally was:\n\n"
+                _("The command used internally was:\n\n")
                 + flat_command_string
                 + "\n\n"
-                + restore_binary
-                + " exit code "
-                + str(restore_rc)
+                + _("{binary} exit code {rc}").format(binary=restore_binary, rc=str(restore_rc))
                 + ": "
                 + str(stdout)
                 + "\n"
@@ -2322,9 +2324,11 @@ class RestoreManager:
                 _(
                     "Successfully restored image partition {image} to {destination_partition}"
                 ).format(image=image_key, destination_partition=dest_key)
-                + " (differential, Base: "
-                + os.path.basename(os.path.normpath(base_dir))
-                + ").\n"
+                + " "
+                + _("(differential, Base: {base})").format(
+                    base=os.path.basename(os.path.normpath(base_dir))
+                )
+                + ".\n"
             )
         return "ok"
 

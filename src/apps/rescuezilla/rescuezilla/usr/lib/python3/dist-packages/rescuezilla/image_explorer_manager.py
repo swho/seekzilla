@@ -571,8 +571,10 @@ class ImageExplorerManager:
                     GLib.idle_add(
                         callback,
                         False,
-                        "Image Explorer (beta) does not mount differential (rzdiff) images directly.\n\n"
-                        "Use SeekZilla Browser for instant rootless browsing, or flatten to a standalone full image with diff_synthesizer merge.",
+                        _(
+                            "Image Explorer (beta) does not mount differential (rzdiff) images directly.\n\n"
+                            "Use SeekZilla Browser for instant rootless browsing, or flatten to a standalone full image with diff_synthesizer merge."
+                        ),
                     )
                     GLib.idle_add(please_wait_popup.destroy)
                     return

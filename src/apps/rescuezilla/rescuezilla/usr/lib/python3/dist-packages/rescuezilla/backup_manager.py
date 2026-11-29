@@ -506,20 +506,28 @@ def check_diff_eligibility(
         return result
 
     if is_cloning:
-        return _no(RZDIFF_REASON_CLONING, "device-to-device cloning")
+        return _no(RZDIFF_REASON_CLONING, _("device-to-device cloning"))
     if not uses_partclone_fs:
-        return _no(RZDIFF_REASON_DD, "partition is saved with partclone.dd")
+        return _no(RZDIFF_REASON_DD, _("partition is saved with partclone.dd"))
     if compression_format not in ("zstd", "gzip"):
         return _no(
             RZDIFF_REASON_COMPRESSION,
-            "differential backup needs zstd or gzip, not " + str(compression_format),
+            _("differential backup needs zstd or gzip, not {compression}").format(
+                compression=str(compression_format)
+            ),
         )
     if not base_dir or not os.path.isdir(base_dir):
-        return _no(RZDIFF_REASON_MISSING_BASE_DIR, "base folder not found: " + str(base_dir))
+        return _no(
+            RZDIFF_REASON_MISSING_BASE_DIR,
+            _("base folder not found: {path}").format(path=str(base_dir)),
+        )
     try:
         _bh, _df, _ds = _import_diff_modules()
     except Exception as exc:
-        return _no(RZDIFF_REASON_UNREADABLE_BASE_IMAGE, "diff modules unavailable: " + str(exc))
+        return _no(
+            RZDIFF_REASON_UNREADABLE_BASE_IMAGE,
+            _("diff modules unavailable: {error}").format(error=str(exc)),
+        )
     try:
         _df.validate_safe_identifier(short_device_node, "partition name")
         _df.validate_safe_identifier(filesystem, "filesystem name")
@@ -530,24 +538,30 @@ def check_diff_eligibility(
     if not os.path.isfile(base_bhash_path):
         return _no(
             RZDIFF_REASON_MISSING_BHASH,
-            "base has no " + os.path.basename(base_bhash_path),
+            _("base has no {filename}").format(filename=os.path.basename(base_bhash_path)),
         )
     try:
         base_bhash = _bh.load_bhash_file(base_bhash_path)
     except Exception as exc:
-        return _no(RZDIFF_REASON_INVALID_BHASH, "base .rzbhash unusable: " + str(exc))
+        return _no(
+            RZDIFF_REASON_INVALID_BHASH,
+            _("base .rzbhash unusable: {error}").format(error=str(exc)),
+        )
 
     try:
         split_paths, split_fmt = _ds.find_partition_splits(base_dir, short_device_node)
     except Exception as exc:
-        return _no(RZDIFF_REASON_MISSING_BASE_IMAGE, "base partition image: " + str(exc))
+        return _no(
+            RZDIFF_REASON_MISSING_BASE_IMAGE,
+            _("base partition image: {error}").format(error=str(exc)),
+        )
 
     try:
         header_sha_hex = read_base_partclone_header_sha256(split_paths, split_fmt)
     except Exception as exc:
         return _no(
             RZDIFF_REASON_UNREADABLE_BASE_IMAGE,
-            "base Partclone header unreadable: " + str(exc),
+            _("base Partclone header unreadable: {error}").format(error=str(exc)),
         )
 
     base_prefix = os.path.basename(split_paths[0])[:-2]
@@ -658,17 +672,21 @@ def prepare_backup_set_snapshot_parent(dest_dir):
     ):
         # `<set>/snapshots/<point>/snapshots/<x>`: a point never owns snapshots
         # (no scan would ever find them).
-        return (
-            "Refusing to write into " + parent + ": "
-            + os.path.dirname(parent) + " is a recovery point of a backup set, not a backup-set folder."
-        )
+        return _(
+            "Refusing to write into {path}: {point} is a recovery point of a backup set, "
+            "not a backup-set folder."
+        ).format(path=parent, point=os.path.dirname(parent))
     if os.path.islink(parent) or (os.path.lexists(parent) and not os.path.isdir(parent)):
-        return "Refusing to write into " + parent + ": it is a symbolic link or not a folder."
+        return _(
+            "Refusing to write into {path}: it is a symbolic link or not a folder."
+        ).format(path=parent)
     try:
         os.mkdir(parent)
     except FileExistsError:
         if os.path.islink(parent) or not os.path.isdir(parent):
-            return "Refusing to write into " + parent + ": it is a symbolic link or not a folder."
+            return _(
+                "Refusing to write into {path}: it is a symbolic link or not a folder."
+            ).format(path=parent)
     return None
 
 
@@ -2751,14 +2769,11 @@ class BackupManager:
             if base_real == dest_real or (
                 dest_real.startswith(base_real + os.sep) and not is_valid_snapshot_child
             ):
-                refusal = (
-                    "Refusing differential backup: destination "
-                    + dest_dir
-                    + " is inside its base "
-                    + self.diff_base_dir
-                    + ". Nothing was written. Choose a backup-set folder (not a folder "
+                refusal = _(
+                    "Refusing differential backup: destination {destination} is inside its "
+                    "base {base}. Nothing was written. Choose a backup-set folder (not a folder "
                     "inside it) as the destination and try again."
-                )
+                ).format(destination=dest_dir, base=self.diff_base_dir)
                 print(refusal)
                 self.diff_base_dir = None
         self.rzdiff_partitions = collections.OrderedDict()
@@ -2847,14 +2862,11 @@ class BackupManager:
             uses_partclone_fs=uses_partclone_fs,
         )
         if not elig["eligible"]:
-            notice = (
-                "Differential backup not possible for "
-                + partition_key
-                + " ("
-                + str(elig["reason"])
-                + ": "
-                + str(elig["detail"])
-                + "); saving a full image of this partition instead."
+            notice = _(
+                "Differential backup not possible for {partition} ({reason}: {detail}); "
+                "saving a full image of this partition instead."
+            ).format(
+                partition=partition_key, reason=str(elig["reason"]), detail=str(elig["detail"])
             )
             self._log(notice + "\n")
             self._add_summary(notice + "\n")
@@ -2982,14 +2994,13 @@ class BackupManager:
             # remove anything that could exist and redo it as a full image.
             self._terminate_and_wait_partition_procs(partition_key)
             _cleanup()
-            notice = (
-                "Differential backup fallback for "
-                + partition_key
-                + ": the partition is not compatible with base image "
-                + str(base_dir)
-                + " ("
-                + (writer_stderr or "diff_writer exit code 42")
-                + "). Saving a full image of this partition instead."
+            notice = _(
+                "Differential backup fallback for {partition}: the partition is not compatible "
+                "with base image {base} ({details}). Saving a full image of this partition instead."
+            ).format(
+                partition=partition_key,
+                base=str(base_dir),
+                details=writer_stderr or "diff_writer exit code 42",
             )
             self._log(notice + "\n")
             self._add_summary(notice + "\n")
@@ -3046,7 +3057,7 @@ class BackupManager:
             self.succeeded_partition_count += 1
             changed_text = ""
             if isinstance(stats, dict):
-                changed_text = " ({changed}/{total} changed 1 MiB chunks)".format(
+                changed_text = " " + _("({changed}/{total} changed 1 MiB chunks)").format(
                     changed=stats.get("changed_chunks"),
                     total=stats.get("num_chunks"),
                 )
@@ -3065,7 +3076,9 @@ class BackupManager:
             _("<b>Failed to backup partition</b> {partition_name}").format(
                 partition_name=partition_key
             )
-            + " (differential)\n"
+            + " "
+            + _("(differential)")
+            + "\n"
         )
         self._add_summary(partition_summary)
         self.at_least_one_non_fatal_error = True
@@ -3416,12 +3429,10 @@ class BackupManager:
             return True, ""
         diff_parts = getattr(self, "rzdiff_partitions", None) or {}
         if not diff_parts:
-            notice = (
-                "Differential backup requested against "
-                + str(base_dir)
-                + ", but no partition could be saved differentially; "
-                "this folder is a regular standalone full backup."
-            )
+            notice = _(
+                "Differential backup requested against {base}, but no partition could be "
+                "saved differentially; this folder is a regular standalone full backup."
+            ).format(base=str(base_dir))
             self._log(notice + "\n")
             self._add_summary(notice + "\n")
             return True, ""
@@ -3433,15 +3444,12 @@ class BackupManager:
                 getattr(self, "rzdiff_full_partitions", None),
             )
         except Exception as exc:
-            message = (
-                "Failed to write differential backup manifest into "
-                + str(self.dest_dir)
-                + ": "
-                + str(exc)
-            )
+            message = _(
+                "Failed to write differential backup manifest into {path}: {error}"
+            ).format(path=str(self.dest_dir), error=str(exc))
             self._log(message)
             return False, message
-        notice = (
+        notice = _(
             "Differential backup: {n} partition(s) saved as differences against base image {base}. "
             "Keep the base image folder next to this backup; both are required to restore."
         ).format(n=len(diff_parts), base=os.path.basename(os.path.normpath(base_dir)))

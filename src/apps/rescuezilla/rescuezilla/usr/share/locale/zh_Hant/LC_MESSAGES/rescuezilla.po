@@ -40,9 +40,7 @@ msgid "Verify Image"
 msgstr "驗證映像"
 
 msgid "Need help? Start by checking the Rescuezilla frequently asked questions, then proceed to the Rescuezilla forum."
-msgstr ""
-"需要幫助嗎？首先檢查救援龍（Rescuezilla）經常提出的問題，然後前往 "
-"Rescuezilla 論壇。"
+msgstr "需要協助嗎？請先查看救援龍（Rescuezilla）常見問題，再前往 Rescuezilla 論壇。"
 
 msgid "Consider contributing $1/month on the crowdfunding website Patreon so Rescuezilla can continue to be developed."
 msgstr ""
@@ -50,10 +48,10 @@ msgstr ""
 "開發。"
 
 msgid "Back"
-msgstr "返回"
+msgstr "上一步"
 
 msgid "Next >"
-msgstr "下一個>"
+msgstr "下一步 >"
 
 msgid "Please wait…"
 msgstr "請稍候…"
@@ -81,10 +79,10 @@ msgid "Failed to run command: "
 msgstr "無法執行命令： "
 
 msgid "Error querying drives: "
-msgstr "錯誤查詢磁碟機： "
+msgstr "查詢磁碟機時發生錯誤："
 
 msgid "Clone"
-msgstr "拓製"
+msgstr "複製"
 
 msgid "Step 1: Understanding Cloning"
 msgstr "第 1 步：瞭解複製"
@@ -92,83 +90,76 @@ msgstr "第 1 步：瞭解複製"
 msgid "Please understand how \"cloning\" differs from \"imaging\"."
 msgstr "請瞭解「複製」與「映像」有何不同。"
 
-msgid "This mode is for \"disk cloning\". Cloning means copying one drive and directly overwriting another drive. This is a direct one-step operation with no temporary storage required.\n"
+msgid ""
+"This mode is for \"disk cloning\". Cloning means copying one drive and directly overwriting another drive. This is a direct one-step operation with no temporary storage required.\n"
 "\n"
 "Cloning is different to \"disk imaging\". Imaging means copying everything from one drive into very large files stored inside a folder on an external drive. Multiple images can be saved on the same external drive. These images can be restored back to the original disk, or to additional disks. In other words, for \"imaging\" the backup operation copies your drive to <i>files</i> that need to be stored on a drive at least temporarily before it can be restored.\n"
 "\n"
-""
 "To use the \"imaging\" wizards, click <b>Back</b> and select <b>Backup</b> or <b>Restore</b>."
 msgstr ""
-"此模式用於「磁碟複製」。複製意味著複製一個磁碟機並直接覆蓋另一個磁碟機。這是"
-"一個直接的一步操作，無需臨時儲存。\n"
+"此模式用於「磁碟複製」。複製是指把一台磁碟機的內容直接覆寫到另一台磁碟機，一個步驟就完成，不需要暫存空間。\n"
 "\n"
-"複製與「磁碟映像」不同。映像意味著將一切從一個磁碟機複製到儲存在外部磁碟機上"
-"資料夾內的非常大的檔案中。多個映像可以儲存在同一外磁碟機上。這些映像可以還原"
-"成原始磁碟，或還原到其他磁碟。換句話說，要「映像」，備份操作將磁碟機複製到 "
-"<i>檔案</i> ，這些檔案至少需要暫時儲存在磁碟機上才能還原。\n"
+"複製與「磁碟映像」不同。映像是把一台磁碟機的所有內容複製成存放在外接磁碟機資料夾中的大型檔案；同一台外接磁碟機可以存放多份映像，這些映像可以還原回原本的磁碟，也可以還原到其他磁碟。換句話說，「映像」的備份作業會把磁碟機複製成<i>檔案</i>，這些檔案至少要暫時存放在某台磁碟機上，之後才能還原。\n"
 "\n"
-"要使用「映像」巫師，請單擊 <b>返回</b> 並選取 <b>備份</b> 或 <b>還原</b>。"
+"若要使用「映像」精靈，請按一下 <b>上一步</b>，然後選取 <b>備份</b> 或 <b>還原</b>。"
 
 msgid "To begin the \"cloning\" wizard, click <b>Next</b>"
-msgstr "要開始「複製」巫師，請單擊 <b>下一個</b>"
+msgstr "要開始「複製」精靈，請按一下 <b>下一步</b>"
 
 msgid "Step 2: Select Source Drive"
 msgstr "第 2 步：選取來源磁碟機"
 
 msgid "Select the <b>source drive</b> to clone."
-msgstr "選取 <b>來源磁碟機</b> 進行拓製。"
+msgstr "選取要複製的<b>來源磁碟機</b>。"
 
 msgid "Select the <b>destination drive</b> to overwrite."
-msgstr "選取 <b>目的地磁碟機</b> 以覆寫。"
+msgstr "選取要覆寫的<b>目的地磁碟機</b>。"
 
 msgid "Step 4: Select Partitions to Clone"
-msgstr "第 4 步：選取要拓製的分區"
+msgstr "第 4 步：選取要複製的分割區"
 
 msgid "Select which partitions from the source drive to clone, and whether to overwrite the partition table. <b>Leave everything selected to completely clone the source drive to the destination drive.</b>"
-msgstr "選取從來源磁碟機到拓製的分區，以及是否覆寫分區表。<b>將選取的一切完全拓製來源"
-"磁碟機留到目的地磁碟機。</b>"
+msgstr "選取要複製來源磁碟機的哪些分割區，以及是否覆寫分割表。<b>全部保持選取，即可將來源磁碟機完整複製到目的地磁碟機。</b>"
 
 msgid "Step 5: Confirm Cloning Configuration"
-msgstr "第 5 步：確認拓製組態"
+msgstr "第 5 步：確認複製組態"
 
 msgid "Confirm the following cloning configuration."
-msgstr "確認以下拓製組態。"
+msgstr "確認以下複製組態。"
 
 msgid "Cloning the following partitions"
-msgstr "拓製以下分區"
+msgstr "複製以下分割區"
 
 msgid "To start cloning, click <b>Next</b>."
-msgstr "要開始拓製，請單擊 <b>下一個</b>。"
+msgstr "要開始複製，請按一下 <b>下一步</b>。"
 
 #, python-brace-format
 msgid "Are you sure you want to clone the drive to {destination_drive}? Doing so will permanently overwrite data on this drive!"
-msgstr "您是否確定要將磁碟機拓製到 "
-"{destination_drive}？這樣做將永久覆寫此磁碟機上的資料！"
+msgstr "您是否確定要將磁碟機複製到 {destination_drive}？這樣做將永久覆寫此磁碟機上的資料！"
 
 msgid "Step 6: Cloning Disk"
-msgstr "第 6 步：拓製磁碟"
+msgstr "第 6 步：複製磁碟"
 
 msgid "Cloning the drive you selected.  This may take an hour or more depending on the speed of your computer and the amount of data."
-msgstr "拓製您選取的磁碟機。 "
-"這可能需要一個小時或更長的時間，具體取決於電腦的速率和資料量。"
+msgstr "正在複製您選取的磁碟機。視電腦速度與資料量而定，這可能需要一小時以上。"
 
 msgid "Summary of Clone"
-msgstr "拓製的摘要"
+msgstr "複製摘要"
 
 msgid "Clone Summary"
-msgstr "拓製摘要"
+msgstr "複製摘要"
 
 msgid "Confirm the clone summary."
-msgstr "確認拓製摘要。"
+msgstr "確認複製摘要。"
 
 msgid "Unable to shutdown Image Explorer"
-msgstr "未能關閉映像總管"
+msgstr "無法關閉映像總管"
 
 msgid "Step 1: Select Drive To Backup"
 msgstr "第 1 步：選取要備份的磁碟機"
 
 msgid "Select the <b>source drive</b> that you would like to create a backup image from."
-msgstr "選取要建立備份映像的\\ <b>來源磁碟機</b>。"
+msgstr "選取要建立備份映像的<b>來源磁碟機</b>。"
 
 msgid "Drive"
 msgstr "磁碟機"
@@ -177,22 +168,22 @@ msgid "Capacity"
 msgstr "容量"
 
 msgid "Drive Model"
-msgstr "磁碟機模型"
+msgstr "磁碟機型號"
 
 msgid "Serial Number"
-msgstr "序列號"
+msgstr "序號"
 
 msgid "Partitions"
-msgstr "分區"
+msgstr "分割區"
 
 msgid "Show hidden devices (for advanced users)"
-msgstr "顯示隱藏裝置 （用於進階使用者 ）"
+msgstr "顯示隱藏裝置（進階使用者適用）"
 
 msgid "Step 2: Select Partitions to Save"
-msgstr "第 2 步：選取要儲存的分區"
+msgstr "第 2 步：選取要儲存的分割區"
 
 msgid "Select which partitions to create a backup of. <b>Leave all partitions selected if you are unsure.</b>"
-msgstr "選取要建立備份的分區。<b>如果您不確定，請保留選取的所有分區。</b>"
+msgstr "選取要建立備份的分割區。<b>如果您不確定，請保留選取的所有分割區。</b>"
 
 msgid "Save"
 msgstr "儲存"
@@ -206,19 +197,19 @@ msgstr "磁碟機 {drive_number}"
 
 #, python-brace-format
 msgid "Partition {partition_number}"
-msgstr "分區 {partition_number}"
+msgstr "分割區 {partition_number}"
 
 msgid "Step 3: Select Destination Drive"
 msgstr "第 3 步：選取目的地磁碟機"
 
 msgid "Click on the box below to select the source drive that you would like to create a backup image from."
-msgstr "點擊下面的方塊以選取要建立備份映像的來源磁碟機。"
+msgstr "按一下下面的方塊以選取要建立備份映像的來源磁碟機。"
 
 msgid "Connected directly to my computer"
 msgstr "直接連接到我的電腦"
 
 msgid "Shared over a network"
-msgstr "通過網路共用"
+msgstr "透過網路共用"
 
 msgid "Where would you like to save the image?"
 msgstr "您想將映像儲存在哪裡？"
@@ -242,13 +233,13 @@ msgid "Password"
 msgstr "密碼"
 
 msgid "Domain"
-msgstr "域"
+msgstr "網域"
 
 msgid "Version"
 msgstr "版本"
 
 msgid "default (Negotiate highest SMB2+ supported by client and server)"
-msgstr "預設 (協商客戶端和伺服器支援的最高 SMB2+ 版本)"
+msgstr "預設（協商用戶端與伺服器都支援的最高 SMB2+ 版本）"
 
 msgid "1.0 (The classic CIFS/SMBv1 protocol)"
 msgstr "1.0 (經典 CIFS/SMBv1 協定)"
@@ -275,10 +266,10 @@ msgid "Unspecified (Tries NFS v4.2 first, then negotiates with server down until
 msgstr "未指定 (先嘗試 NFS v4.2，然後與伺服器協商直到找到支援版本)"
 
 msgid "NFSv3"
-msgstr "NFSv３"
+msgstr "NFSv3"
 
 msgid "NFSv4"
-msgstr "NFSv４"
+msgstr "NFSv4"
 
 msgid "Remote path"
 msgstr "遠端路徑"
@@ -287,25 +278,25 @@ msgid "Exported path"
 msgstr "匯出路徑"
 
 msgid "Identity File"
-msgstr "身份檔"
+msgstr "身分識別檔"
 
 msgid "Port"
-msgstr "埠"
+msgstr "連接埠"
 
 msgid "Select network-shared storage location:"
 msgstr "選取網路共享儲存位置："
 
 msgid "Select the partition where the image files will be saved to"
-msgstr "選取映像檔將要儲存的分區"
+msgstr "選取映像檔將要儲存的分割區"
 
 msgid "Partition"
-msgstr "分區"
+msgstr "分割區"
 
 msgid "Mounting…"
-msgstr "掛載…"
+msgstr "正在掛載…"
 
 msgid "Close this popup to cancel the mount operation."
-msgstr "關閉此彈出視窗以取消安裝操作。"
+msgstr "關閉此彈出視窗即可取消掛載。"
 
 msgid "Please ensure the username, password and other fields provided are correct, and try again."
 msgstr "請確保提供的帳號、密碼和其他欄位正確，然後重試。"
@@ -314,21 +305,21 @@ msgid "Must provide either password or SSH identity file."
 msgstr "必須提供密碼或 SSH 身份檔。"
 
 msgid "Scanning folder for backup images…"
-msgstr "掃描資料夾以檢視備份映像…"
+msgstr "正在掃描資料夾中的備份映像…"
 
 #, python-brace-format
 msgid "({timeout_seconds} second timeout)"
-msgstr "（{timeout_seconds} 第二次逾時）"
+msgstr "（逾時 {timeout_seconds} 秒）"
 
 msgid "Close this popup to cancel scanning the selected folder and subfolders."
 msgstr "關閉此彈出視窗以取消掃描選取的資料夾和子資料夾。"
 
 #, python-brace-format
 msgid "Scanning: {filename}"
-msgstr "掃描：{filename}"
+msgstr "正在掃描：{filename}"
 
 msgid "Error processing the following images:"
-msgstr "錯誤處理以下映像："
+msgstr "處理下列映像時發生錯誤："
 
 msgid "Unable to fully process the image associated with the following partitions:"
 msgstr "無法完全處理與以下分割區相關的映像："
@@ -337,13 +328,13 @@ msgid "Unable to fully process the following image:"
 msgstr "無法完全處理以下映像："
 
 msgid "Cannot find partition's associated partclone image"
-msgstr "找不到分區的相關部分映像"
+msgstr "找不到分割區對應的 partclone 映像"
 
 msgid "This can happen when loading images which Clonezilla was unable to completely backup."
 msgstr "當載入再生龍（Clonezilla）無法完全備份的映像時，可能會發生這種情況。"
 
 msgid "Note: This image format cannot distinguish between failed partclone backup and a user who chose not to backup a partition."
-msgstr "注意：此映像格式無法區分失敗的部分備份和選擇不備份分區的使用者。"
+msgstr "注意：此映像格式無法區分是 partclone 備份失敗，還是使用者選擇不備份該分割區。"
 
 msgid "Any other filesystems within the image should be restorable as normal."
 msgstr "映像中的任何其他檔案系統應該可以正常還原。"
@@ -356,10 +347,7 @@ msgstr "未知檔案系統"
 
 #, python-brace-format
 msgid "The backup's extended partition information is empty. If the backup contains an extended partition this will not restore correctly. All data is still fully recoverable but manual intervention is required to fully restore data within the extended partition. Please consult {url} for information and assistance."
-msgstr ""
-"備份的擴充分區資訊為空。如果備份包含擴充分區，則無法正確還原。所有資料仍完全"
-"可還原，但需要人工干預才能在擴充分區內完全還原資料。請諮詢 {url} "
-"以獲取資訊和協助。"
+msgstr "備份的延伸分割區資訊是空的。如果備份包含延伸分割區，將無法正確還原。所有資料仍可完整救回，但必須手動處理才能完整還原延伸分割區內的資料。相關資訊與協助請參閱 {url}。"
 
 msgid "The backup's bootloader data is shorter than expected. If the backup contained certain bootloaders like GRUB, during a restore operation Rescuezilla will try and re-install the bootloader."
 msgstr ""
@@ -369,24 +357,24 @@ msgstr ""
 msgid "Step 4: Select Destination Folder"
 msgstr "第 4 步：選取目的地資料夾"
 
-msgid "Click <b>Browse</b> to select the folder on the destination drive where your new backup image will be saved.\n"
+msgid ""
+"Click <b>Browse</b> to select the folder on the destination drive where your new backup image will be saved.\n"
 "\n"
 "The folder a backup is saved in is usually a description of the computer, e.g. <b>office1</b> or <b>zack-laptop</b>."
 msgstr ""
-"點擊 <b>瀏覽</b> 以選取將儲存新備份映像的目的地磁碟機上的資料夾。\n"
+"按一下 <b>瀏覽</b>，選取目的地磁碟機上要存放新備份映像的資料夾。\n"
 "\n"
-"儲存在備份的資料夾通常是計算機的描述，例如 <b>office1</b> 或 <b>zack-laptop</"
-"b>。"
+"存放備份的資料夾名稱通常用來描述這台電腦，例如 <b>office1</b> 或 <b>zack-laptop</b>。"
 
 #, python-brace-format
 msgid "You must select a folder inside {location}"
-msgstr "您必須選擇內部的資料夾{location}"
+msgstr "您必須選擇 {location} 內的資料夾"
 
 msgid "Please select a different folder."
 msgstr "請選擇其他資料夾。"
 
 msgid "The table below lists the backup images that are already in this folder (if any)."
-msgstr "下表列出了該資料夾中已出現的備份映像（如果有）。"
+msgstr "下表列出此資料夾中既有的備份映像（如果有）。"
 
 msgid "Browse…"
 msgstr "瀏覽…"
@@ -401,27 +389,28 @@ msgid "Last modified"
 msgstr "上次修改"
 
 msgid "When you are happy with the destination folder, click <b>Next</b>."
-msgstr "當您對目的地資料夾滿意時，請單擊 <b>下一個</b>。"
+msgstr "當您對目的地資料夾滿意時，請按一下 <b>下一步</b>。"
 
 msgid "Step 5: Name Your Backup"
 msgstr "第 5 步：命名備份"
 
-msgid "Provide a unique name for this backup image, such as the date.  Today's date is automatically entered for you below.\n"
+msgid ""
+"Provide a unique name for this backup image, such as the date.  Today's date is automatically entered for you below.\n"
 "\n"
 "You may only use letters, numbers, and dashes in your backup name."
 msgstr ""
-"為此備份映像（如日期）提供唯一名稱。 今天的日期自動輸入如下。\n"
+"為此備份映像取一個不重複的名稱，例如日期。下方已自動填入今天的日期。\n"
 "\n"
-"您只能在備份名稱中使用字母、數位和破折號。"
+"備份名稱只能使用英文字母、數字與連字號。"
 
 msgid "Optional: Provide a short description."
-msgstr "可選：提供簡短的描述。"
+msgstr "選填：輸入簡短的說明。"
 
 msgid "Step 6: Customize Compression Settings"
-msgstr "第 6 步：客製化壓縮設定"
+msgstr "第 6 步：自訂壓縮設定"
 
 msgid "Customize image compression settings. <b>Don't make any changes if you are unsure.</b>"
-msgstr "客製化映像壓縮設定。<b>如果您不確定，請不要做任何變更。</b>"
+msgstr "自訂映像壓縮設定。<b>如果您不確定，請不要做任何變更。</b>"
 
 msgid "Compression format: "
 msgstr "壓縮格式： "
@@ -442,13 +431,13 @@ msgid "Compression level: "
 msgstr "壓縮等級： "
 
 msgid "Fastest"
-msgstr "最快的"
+msgstr "最快"
 
 msgid "Best"
-msgstr "最好的"
+msgstr "最佳"
 
 msgid "When you are happy with the compression settings, click <b>Next</b>."
-msgstr "當您對壓縮設定感到滿意時，請單擊 <b>下一個</b>。"
+msgstr "當您對壓縮設定感到滿意時，請按一下 <b>下一步</b>。"
 
 msgid "Step 7: Confirm Backup Configuration"
 msgstr "第 7 步：確認備份組態"
@@ -457,7 +446,7 @@ msgid "Source drive"
 msgstr "來源磁碟機"
 
 msgid "Backing up the following partition(s)"
-msgstr "備份以下分區"
+msgstr "備份以下分割區"
 
 #, python-brace-format
 msgid "The backup image will be written into folder {dest_dir} on {description}"
@@ -482,17 +471,16 @@ msgid "Rescue: Ignore filesystem inconsistencies and bad sectors"
 msgstr "救援：忽略檔案系統不一致和壞磁區"
 
 msgid "<b>Enabling \"Rescue\" may suppress important errors. Use with caution.</b>"
-msgstr "<b>啟用「救援」可能會抑制重要錯誤。請謹慎使用。 </b>"
+msgstr "<b>啟用「救援」可能會隱藏重要錯誤，請謹慎使用。</b>"
 
 msgid "To start the backup, click <b>Next</b>."
-msgstr "要啟動備份，請單擊 <b>下一個</b>。"
+msgstr "要啟動備份，請按一下 <b>下一步</b>。"
 
 msgid "Step 8: Creating Backup Image"
 msgstr "第 8 步：建立備份映像"
 
 msgid "Backing up your system to the location you selected.  This may take an hour or more depending on the speed of your computer and the amount of data."
-msgstr "將系統備份到您選擇的位置。 "
-"這可能需要一個小時或更長的時間，具體取決於電腦的速度和資料量。"
+msgstr "正在將系統備份到您選擇的位置。視電腦速度與資料量而定，這可能需要一小時以上。"
 
 #, python-brace-format
 msgid "Saving: {file}"
@@ -500,10 +488,10 @@ msgstr "儲存：{file}"
 
 #, python-brace-format
 msgid "Backup {partition_name} containing filesystem {filesystem} to {destination}"
-msgstr "備份 {partition_name} 包含檔案系統 {filesystem} 到 {destination}"
+msgstr "正在備份 {partition_name}（檔案系統 {filesystem}）到 {destination}"
 
 msgid "Summary of Backup"
-msgstr "備份的摘要"
+msgstr "備份摘要"
 
 msgid "Confirm the backup summary."
 msgstr "確認備份摘要。"
@@ -512,34 +500,34 @@ msgid "Backup Summary"
 msgstr "備份摘要"
 
 msgid "An operation is in progress. Do you wish to cancel?"
-msgstr "操作正在進行中。你想取消嗎？"
+msgstr "有操作正在進行中。要取消嗎？"
 
 msgid "Operation cancelled by user."
-msgstr "使用者取消操作。"
+msgstr "使用者已取消操作。"
 
 msgid "Rescue option is enabled."
 msgstr "救援選項已啟用。"
 
 msgid "Error creating backup: "
-msgstr "建立備份的錯誤： "
+msgstr "建立備份時發生錯誤："
 
 msgid "Failed to write destination file. Please confirm it is valid to create the provided file path, and try again."
-msgstr "未能編寫目的地檔。請確認建立所提供的檔案路徑有效，並重試。"
+msgstr "無法寫入目的地檔案。請確認可以在指定的路徑建立檔案，然後再試一次。"
 
 #, python-brace-format
 msgid "Successful backup of swap partition {partition_name}"
-msgstr "交換分割區的成功備份 {partition_name}"
+msgstr "已成功備份置換分割區 {partition_name}"
 
 #, python-brace-format
 msgid "<b>Failed to backup partition</b> {partition_name}"
-msgstr "<b>未能備份分割區</b> {partition_name}"
+msgstr "<b>無法備份分割區</b> {partition_name}"
 
 #, python-brace-format
 msgid "Successful backup of partition {partition_name}"
-msgstr "分割區的成功備份{partition_name}"
+msgstr "已成功備份分割區 {partition_name}"
 
 msgid "Backup saved successfully."
-msgstr "備份保存成功。"
+msgstr "備份已成功儲存。"
 
 msgid "Backup succeeded with some errors:"
 msgstr "備份成功，但出現一些錯誤："
@@ -552,10 +540,10 @@ msgstr "使用者要求停止操作。"
 
 #, python-brace-format
 msgid "Operation took {num_minutes} minutes."
-msgstr "操作花了{num_minutes}分鐘。"
+msgstr "操作耗時 {num_minutes} 分鐘。"
 
 msgid "To start a new session, click <b>Next</b>"
-msgstr "要開始新的作業階段，請點擊 <b>下一個</b>"
+msgstr "要開始新的作業階段，請按一下 <b>下一步</b>"
 
 msgid "Step 1: Select Image Location"
 msgstr "第 1 步：選取映像位置"
@@ -570,7 +558,7 @@ msgid "Step 2: Select Backup Image"
 msgstr "第 2 步：選取備份映像"
 
 msgid "Click <b>Browse</b> to select the folder containing image files."
-msgstr "點擊 <b>瀏覽</b> 以選取包含映像檔的資料夾。"
+msgstr "按一下 <b>瀏覽</b> 以選取包含映像檔的資料夾。"
 
 msgid "Select the image file to restore."
 msgstr "選取要還原的映像檔。"
@@ -582,76 +570,74 @@ msgid "Select the destination drive to restore with the selected image."
 msgstr "選取目的地磁碟機來使用選取的映像進行還原。"
 
 msgid "Step 4: Select Partitions to Restore"
-msgstr "第 4 步：選取要還原的分區"
+msgstr "第 4 步：選取要還原的分割區"
 
 msgid "Select which partitions from the backup image to restore, and whether to overwrite the partition table. <b>Leave everything selected to completely restore the destination drive.</b>"
-msgstr "選取要還原備份映像中的哪些分區，以及是否覆寫分區表。<b>保留所選取的一切以完全"
-"還原目的地磁碟機。</b>"
+msgstr "選取要還原備份映像中的哪些分割區，以及是否覆寫分割表。<b>全部保持選取，即可完整還原目的地磁碟機。</b>"
 
 msgid "Selected image"
 msgstr "選取的映像"
 
 msgid "Destination partition"
-msgstr "目的地分區"
+msgstr "目的地分割區"
 
 msgid "Overwrite partition table"
-msgstr "覆寫分區表"
+msgstr "覆寫分割表"
 
 msgid "You will be overwriting the partition table."
-msgstr "您將覆蓋分割區表。"
+msgstr "您將覆寫分割表。"
 
-msgid "The \"destination partition\" column has been updated using the information stored within the backup image.\n\n<b>If partitions have been resized, new partitions added, or additional operating systems installed <i>since the backup image was created</i>, then the destination drive's partition table will not match the backup image, and overwriting the destination drive's partition table will render these resized and additional partitions permanently inaccessible.</b> If you have not modified the partition table in such a way since creating this backup then overwriting the partition table is completely safe and will have no negative effects."
-msgstr ""
-"“目標分區”列已使用備份映射中存儲的資訊進行了更新。\n"
+msgid ""
+"The \"destination partition\" column has been updated using the information stored within the backup image.\n"
 "\n"
-"<b>如果在創建備份映射後已調整分區大小、添加了新分區或安裝了其他作業系統， <i>"
-"則目的地磁碟機的分區表將與備份映射不匹配</i> ，覆蓋目的地磁碟機的分區表將使這"
-"些已調整大小的分區和其他分區永久不可訪問。</b> 如果在創建此備份後未以這種管道"
-"修改分區表，則覆蓋分區表是完全安全的，不會產生任何負面影響。"
+"<b>If partitions have been resized, new partitions added, or additional operating systems installed <i>since the backup image was created</i>, then the destination drive's partition table will not match the backup image, and overwriting the destination drive's partition table will render these resized and additional partitions permanently inaccessible.</b> If you have not modified the partition table in such a way since creating this backup then overwriting the partition table is completely safe and will have no negative effects."
+msgstr ""
+"「目的地分割區」欄位已依據備份映像中儲存的資訊更新。\n"
+"\n"
+"<b>如果<i>在建立備份映像之後</i>調整過分割區大小、新增過分割區或安裝了其他作業系統，目的地磁碟機的分割表就會與備份映像不符；覆寫目的地磁碟機的分割表，會讓這些調整過或新增的分割區永久無法存取。</b>如果建立此備份後沒有這樣修改過分割表，覆寫分割表就完全安全，不會有任何負面影響。"
 
 msgid "You will <b>not</b> be overwriting the partition table."
-msgstr "您將 <b>不</b> 覆蓋分區表。"
+msgstr "您<b>不會</b>覆寫分割表。"
 
 msgid "The source does not contain a partition table."
-msgstr "來源不包含分區表。"
+msgstr "來源不包含分割表。"
 
-msgid "The \"destination partition\" column has been updated with destination drive's existing partition table information.\n\n<b>The destination partition column can be modified as a dropdown menu. Incorrectly mapping the destination partitions may cause operating systems to no longer boot.</b> If you are unsure of the mapping, consider if it's more suitable to instead overwrite the partition table."
-msgstr ""
-"「目的地分區」欄位已更新目的地磁碟機的現有分區表資訊。\n"
+msgid ""
+"The \"destination partition\" column has been updated with destination drive's existing partition table information.\n"
 "\n"
-"<b>目的地分區列可修改為下拉選單。錯誤地映射目的地分區可能導致作業系統不再啟動"
-"。</b> 如果您不確定映射，請考慮是否更適合覆蓋分區表。"
+"<b>The destination partition column can be modified as a dropdown menu. Incorrectly mapping the destination partitions may cause operating systems to no longer boot.</b> If you are unsure of the mapping, consider if it's more suitable to instead overwrite the partition table."
+msgstr ""
+"「目的地分割區」欄位已依據目的地磁碟機現有的分割表資訊更新。\n"
+"\n"
+"<b>目的地分割區欄位可以透過下拉式選單修改。目的地分割區對應錯誤，可能導致作業系統無法開機。</b>如果您不確定對應是否正確，請考慮改為覆寫分割表是否更合適。"
 
 msgid "No destination partition selected. Use the destination partition drop-down menu to select the destination"
-msgstr "未選擇目標分區。使用目的地分區下拉選單選擇目的地"
+msgstr "尚未選取目的地分割區。請使用目的地分割區的下拉式選單選取目的地"
 
 msgid "Not restoring this partition"
-msgstr "不還原該分區"
+msgstr "不還原此分割區"
 
 msgid "When you are ready to continue, click <b>Next</b>."
-msgstr "準備好繼續使用時，請單擊 <b>下一個</b>。"
+msgstr "準備好要繼續時，請按一下 <b>下一步</b>。"
 
 msgid "Scanning and unmounting any Logical Volume Manager (LVM) Logical Volumes…"
-msgstr "掃描並卸載任何邏輯磁碟區管理器（LVM）邏輯磁碟區…"
+msgstr "正在掃描並卸載所有邏輯磁碟區管理員（LVM）的邏輯磁碟區…"
 
 #, python-brace-format
 msgid "The source partition table's final partition ({source}: {source_size} bytes) must refer to a region completely within the destination disk ({destination_size} bytes)."
-msgstr ""
-"源分區表的最終分區（ {source}：{source_size} "
-"bytes）必須完全指目的地磁碟內的區域（{destination_size} bytes）。"
+msgstr "來源分割表的最後一個分割區（{source}：{source_size} 位元組）必須完全位於目的地磁碟（{destination_size} 位元組）的範圍內。"
 
 #, python-brace-format
-msgid "Rescuezilla cannot yet automatically shrink partitions to restore from large disks to smaller disks. The final partition currently must always completely reside within the destination disk.\n"
+msgid ""
+"Rescuezilla cannot yet automatically shrink partitions to restore from large disks to smaller disks. The final partition currently must always completely reside within the destination disk.\n"
 "\n"
 "Currently the only way to restore to disks smaller than original is to first use GParted Partition Editor to shrink the final partition of the original disk before making a new backup image. Please read the following instructions for more information:\n"
 "\n"
 "{url}"
 msgstr ""
-"救援龍（Rescuezilla）還不能自動收縮分區，從大磁碟還原到較小的磁碟。當前的最終"
-"分區必須始終完全位於目的地磁碟中。\n"
+"救援龍（Rescuezilla）目前還無法自動縮小分割區，以便從大磁碟還原到較小的磁碟。最後一個分割區目前必須完全位於目的地磁碟內。\n"
 "\n"
-"當前還原到小於原始磁碟的唯一方法是首先使用 GParted 分區編輯器在製作新的備份映"
-"像之前縮小原始磁碟的最終分區。請參閱以下指引以了解更多資訊：\n"
+"目前要還原到比原始磁碟小的磁碟，唯一的方法是先用 GParted 分割區編輯器縮小原始磁碟的最後一個分割區，再建立新的備份映像。詳情請參閱以下說明：\n"
 "\n"
 "{url}"
 
@@ -663,8 +649,7 @@ msgstr "確認以下還原組態。"
 
 #, python-brace-format
 msgid "Are you sure you want to restore the backup to {destination_drive}? Doing so will permanently overwrite data on this drive!"
-msgstr "您是否確定要將備份還原為 "
-"{destination_drive}？這樣做將永久覆寫此磁碟機上的資料！"
+msgstr "確定要將備份還原到 {destination_drive} 嗎？這樣做會永久覆寫此磁碟機上的資料！"
 
 msgid "Source image"
 msgstr "來源映像"
@@ -673,57 +658,56 @@ msgid "Destination drive"
 msgstr "目的地磁碟機"
 
 msgid "Restoring the following partitions"
-msgstr "還原以下分區"
+msgstr "還原以下分割區"
 
 msgid "WILL BE OVERWRITING PARTITION TABLE"
-msgstr "將覆蓋分區表"
+msgstr "將會覆寫分割表"
 
 msgid "Will <b>NOT</b> be overwriting partition table"
-msgstr "將 <b>不會</b> 覆蓋分區表"
+msgstr "<b>不會</b>覆寫分割表"
 
 msgid "To start the restore, click <b>Next</b>."
-msgstr "要開始還原，請單擊 <b>下一個</b>。"
+msgstr "要開始還原，請按一下 <b>下一步</b>。"
 
 msgid "Restoring From Backup"
 msgstr "從備份還原"
 
 msgid "Restoring your system from the image you selected.  This may take an hour or more depending on the speed of your computer and the amount of data."
-msgstr "從您選取的映像中還原系統。 "
-"這可能需要一個小時或更長的時間，具體取決於電腦的速率和資料量。"
+msgstr "正在從您選取的映像還原系統。視電腦速度與資料量而定，這可能需要一小時以上。"
 
 msgid "Refreshing partition table"
-msgstr "重新整理分區表"
+msgstr "正在重新整理分割表"
 
 #, python-brace-format
 msgid "Restoring {description} to {destination_partition} ({destination_description})"
-msgstr "將 {description} 還原為 {destination_partition} ({destination_description})"
+msgstr "正在將 {description} 還原到 {destination_partition}（{destination_description}）"
 
 msgid "Synchronizing disks…"
-msgstr "同步磁碟…"
+msgstr "正在同步磁碟…"
 
 #, python-brace-format
 msgid "Querying hard drive geometry of {device}"
-msgstr "查詢 {device} 的磁碟機幾何形狀"
+msgstr "正在查詢 {device} 的磁碟機幾何參數"
 
 #, python-brace-format
 msgid "Probing {device} with {app}"
-msgstr "用 {app} 探測 {device}"
+msgstr "正在用 {app} 偵測 {device}"
 
 #, python-brace-format
 msgid "Growing filesystem {partition} ({filesystem}). This may take a while…"
-msgstr "不斷增長的檔案系統{partition}({filesystem})。這可能需要一段時間…"
+msgstr "正在擴充檔案系統 {partition}（{filesystem}）。這可能需要一段時間…"
 
 #, python-brace-format
 msgid "Resizing partition {partition} ({filesystem}) failed: {msg}"
-msgstr "調整分割區{partition}({filesystem}) 失敗：{msg}"
+msgstr "調整分割區 {partition}（{filesystem}）大小失敗：{msg}"
 
 #, python-brace-format
 msgid "Successfully adjusted NTFS filesystem geometry of {ntfs_device} using values from {geometry_source}"
-msgstr "使用 {geometry_source} 中的值成功調整了 {ntfs_device} NTFS 檔案系統幾何形狀"
+msgstr "已使用 {geometry_source} 中的值，成功調整 {ntfs_device} 的 NTFS 檔案系統幾何參數"
 
 #, python-brace-format
 msgid "Failed to adjust NTFS filesystem geometry of {ntfs_device}"
-msgstr "無法調整 NTFS 檔案系統幾何形狀 {ntfs_device}"
+msgstr "無法調整 {ntfs_device} 的 NTFS 檔案系統幾何參數"
 
 msgid "Removing udev MAC address records (if any)"
 msgstr "移除 udev MAC 位址紀錄（如果有）"
@@ -744,7 +728,7 @@ msgid "Did not update GRUB bootloader (if any)"
 msgstr "未更新 GRUB 開機載入器（如果有）"
 
 msgid "Updating initramfs (if any)"
-msgstr "更新initramfs（如果有）"
+msgstr "正在更新 initramfs（如果有）"
 
 msgid "Successfully updated initramfs"
 msgstr "已成功更新 initramfs"
@@ -756,35 +740,34 @@ msgid "Successfully updated EFI NVRAM"
 msgstr "已成功更新 EFI NVRAM"
 
 msgid "Error restoring image: "
-msgstr "錯誤還原映像： "
+msgstr "還原映像時發生錯誤："
 
 msgid "Could not restore sfdisk partition table as file has zero length: "
-msgstr "無法還原 sfdisk 分割區表，因為檔案的長度為零： "
+msgstr "無法還原 sfdisk 分割表，因為檔案的長度為零： "
 
 msgid "Successfully restored partition table."
-msgstr "成功還原分區表。"
+msgstr "成功還原分割表。"
 
 msgid "Failed to refresh the devices' partition table. This can happen if another process is accessing the partition table."
-msgstr "未能重新整理裝置的分區表。如果另一個行程正在存取分區表，則可能發生這種情況。"
+msgstr "無法重新整理裝置的分割表。如果有其他程序正在存取分割表，就可能發生這種情況。"
 
 #, python-brace-format
 msgid "Unable to restore partition {destination_partition} because there is no saved image associated with: {description}."
-msgstr "無法還原分區 {destination_partition} "
-"，因為沒有與之相關的儲存映像：{description}。"
+msgstr "無法還原分割區 {destination_partition}，因為沒有與「{description}」對應的已儲存映像。"
 
 msgid "This may occur if Clonezilla was originally unable to backup this partition."
-msgstr "如果再生龍（Clonezilla）無法備份此分區，則可能發生這種情況。"
+msgstr "如果再生龍（Clonezilla）無法備份此分割區，則可能發生這種情況。"
 
 #, python-brace-format
 msgid "Error restoring partition {image_key} to {destination_partition}."
-msgstr "錯誤還原分割區 {image_key} 到 {destination_partition}。"
+msgstr "將分割區 {image_key} 還原到 {destination_partition} 時發生錯誤。"
 
 #, python-brace-format
 msgid "Successfully restored image partition {image} to {destination_partition}"
-msgstr "成功還原映像分區 {image} 到 {destination_partition}"
+msgstr "成功還原映像分割區 {image} 到 {destination_partition}"
 
 msgid "Summary of Restore"
-msgstr "還原的摘要"
+msgstr "還原摘要"
 
 msgid "Restore Summary"
 msgstr "還原摘要"
@@ -808,13 +791,13 @@ msgid "Select the image file to explore"
 msgstr "選取要探索的映像檔"
 
 msgid "Step 3: Select Partition to Explore"
-msgstr "第 3 步：選取要探索的分區"
+msgstr "第 3 步：選取要探索的分割區"
 
 msgid "Select the partition to access files from."
-msgstr "選取要存取檔案的分區。"
+msgstr "選取要存取檔案的分割區。"
 
 msgid "Click <b>Mount</b> to mount the backup image (as read-only)."
-msgstr "單擊 <b>掛載</b> 以安裝備份映像（僅限閱讀）。"
+msgstr "按一下 <b>掛載</b> 以唯讀方式掛載備份映像。"
 
 msgid "Mount"
 msgstr "掛載"
@@ -826,10 +809,10 @@ msgid "Unmount"
 msgstr "卸載"
 
 msgid "Once the partition has been mounted, click <b>Open in file manager</b> to access your files."
-msgstr "安裝分割區後，點擊 <b>在檔案管理器中開啟</b> 以存取您的檔案。"
+msgstr "分割區掛載後，按一下 <b>在檔案管理員中開啟</b> 即可存取您的檔案。"
 
 msgid "Open in file manager"
-msgstr "在檔案管理員中打開"
+msgstr "在檔案管理員中開啟"
 
 msgid "Verify"
 msgstr "驗證"
@@ -838,20 +821,20 @@ msgid "Select one or more images to verify."
 msgstr "選取要驗證的一個或多個映像。"
 
 msgid "To begin verification, click <b>Next</b>."
-msgstr "要開始驗證，請單擊 <b>下一個</b>。"
+msgstr "要開始驗證，請按一下 <b>下一步</b>。"
 
 msgid "Verifying Image"
 msgstr "驗證映像"
 
 msgid "Verifying the selected image(s)."
-msgstr "驗證選取的映像。"
+msgstr "正在驗證選取的映像。"
 
 #, python-brace-format
 msgid "Verifying {image_name}"
 msgstr "正在驗證 {image_name}"
 
 msgid "Summary of Verification"
-msgstr "驗證的摘要"
+msgstr "驗證摘要"
 
 msgid "Confirm the verification summary."
 msgstr "確認驗證摘要。"
@@ -860,7 +843,7 @@ msgid "Verification Summary"
 msgstr "驗證摘要"
 
 msgid "To verify another image, click <b>Back</b>."
-msgstr "要驗證其它映像，請單擊 <b>返回</b>。"
+msgstr "要驗證其他映像，請按一下 <b>上一步</b>。"
 
 msgid "✔"
 msgstr "✔"
@@ -869,16 +852,16 @@ msgid "❌"
 msgstr "❌"
 
 msgid "MBR backup appears correct."
-msgstr "MBR 備份顯示正確。"
+msgstr "MBR 備份看起來正確。"
 
 msgid "No partition table found."
-msgstr "找不到分區表。"
+msgstr "找不到分割表。"
 
 msgid "Sfdisk partition table file is empty or missing."
-msgstr "Sfdisk 分區表檔為空或丟失。"
+msgstr "Sfdisk 分割表檔案是空的或遺失。"
 
 msgid "Sfdisk partition table file is present."
-msgstr "存在 Sfdisk 分區表檔。"
+msgstr "Sfdisk 分割表檔案存在。"
 
 msgid "Unable to verify."
 msgstr "無法驗證。"
@@ -886,3 +869,1321 @@ msgstr "無法驗證。"
 #, python-brace-format
 msgid "{partition}: filesystem image successfully verified."
 msgstr "{partition}：檔案系統映像已成功驗證。"
+
+msgid "SeekZilla (Based on Rescuezilla)"
+msgstr "SeekZilla（基於 Rescuezilla）"
+
+msgid "Welcome to SeekZilla"
+msgstr "歡迎使用 SeekZilla"
+
+msgid "Step 1"
+msgstr "第 1 步"
+
+msgid "Step 2"
+msgstr "第 2 步"
+
+msgid "Remote Path"
+msgstr "遠端路徑"
+
+msgid "Step 3"
+msgstr "第 3 步"
+
+msgid "Step 4"
+msgstr "第 4 步"
+
+msgid "Step 5"
+msgstr "第 5 步"
+
+msgid "Step 6"
+msgstr "第 6 步"
+
+msgid "Step 7"
+msgstr "第 7 步"
+
+msgid "Step 8"
+msgstr "第 8 步"
+
+msgid "Step 9"
+msgstr "第 9 步"
+
+msgid "Supports \"partclone\" images (gzip, xz and uncompressed) and virtual machine hard drives"
+msgstr "支援「partclone」映像（gzip、xz 及未壓縮）與虛擬機器硬碟"
+
+msgid ""
+"<b>Known Issues</b>\n"
+"* <b>partclone images of NTFS filesystems and Linux EXT2/3/4 filesystems have poor mount compatibility</b>. partclone-utils is being developed to improve this.\n"
+"* 10+GB compressed backups made with 'gzip' or 'xz' WILL BE UNUSABLY SLOW: the <i>entire</i> archive gets decompressed to a temporary file because gzip and xz are not well-suited for random access patterns.\n"
+"* <b>For fast mounting of even 2+TB images, use an <i>uncompressed</i> image</b>. A future version of Rescuezilla will add \"indexed gzip\" with ratarmount and optimize compression settings for faster mounting of compressed images.\n"
+"\n"
+"Did you know: Rescuezilla works with virtual machine images used by VirtualBox, VMWare, Hyper-V and Qemu? Try it out! :-)"
+msgstr ""
+"<b>已知問題</b>\n"
+"* <b>NTFS 與 Linux EXT2/3/4 檔案系統的 partclone 映像掛載相容性不佳</b>。partclone-utils 正在開發改善中。\n"
+"* 以「gzip」或「xz」壓縮、超過 10 GB 的備份「會慢到無法使用」：因為 gzip 與 xz 不適合隨機存取，必須先把<i>整個</i>封存檔解壓縮到暫存檔。\n"
+"* <b>即使是 2 TB 以上的映像，若要快速掛載，請使用<i>未壓縮</i>的映像</b>。未來版本的 Rescuezilla 會透過 ratarmount 加入「indexed gzip」，並調整壓縮設定，讓壓縮映像也能更快掛載。\n"
+"\n"
+"您知道嗎？Rescuezilla 也能處理 VirtualBox、VMware、Hyper-V 與 QEMU 使用的虛擬機器映像，歡迎試試看！:-)"
+
+msgid "Image Explorer"
+msgstr "映像總管"
+
+msgid "device-to-device cloning"
+msgstr "磁碟機對磁碟機複製"
+
+msgid "partition is saved with partclone.dd"
+msgstr "此分割區以 partclone.dd 儲存"
+
+msgid "differential backup needs zstd or gzip, not {compression}"
+msgstr "差異備份需要 zstd 或 gzip 壓縮，不支援 {compression}"
+
+msgid "base folder not found: {path}"
+msgstr "找不到基準資料夾：{path}"
+
+msgid "diff modules unavailable: {error}"
+msgstr "無法載入差異備份模組：{error}"
+
+msgid "base has no {filename}"
+msgstr "基準缺少 {filename}"
+
+msgid "base .rzbhash unusable: {error}"
+msgstr "基準的 .rzbhash 無法使用：{error}"
+
+msgid "base partition image: {error}"
+msgstr "基準分割區映像：{error}"
+
+msgid "base Partclone header unreadable: {error}"
+msgstr "無法讀取基準的 Partclone 標頭：{error}"
+
+msgid "Refusing to write into {path}: {point} is a recovery point of a backup set, not a backup-set folder."
+msgstr "拒絕寫入 {path}：{point} 是備份資料夾中的時間點，不是備份資料夾本身。"
+
+msgid "Refusing to write into {path}: it is a symbolic link or not a folder."
+msgstr "拒絕寫入 {path}：它是符號連結，或不是資料夾。"
+
+msgid "Multi-drive backup: {succeeded}/{total} drive(s) succeeded"
+msgstr "多磁碟機備份：{succeeded}/{total} 台磁碟機成功"
+
+msgid "{failed} failed"
+msgstr "{failed} 台失敗"
+
+msgid "cancelled"
+msgstr "已取消"
+
+msgid "Shutdown/Reboot cancelled due to errors."
+msgstr "因發生錯誤，已取消關機／重新開機。"
+
+msgid "Stopping backup operation..."
+msgstr "正在停止備份作業..."
+
+msgid "Failed to write hidden data info file. Please confirm it is valid to create the provided file path, and try again."
+msgstr "無法寫入隱藏資料資訊檔。請確認可以在指定的路徑建立檔案，然後再試一次。"
+
+msgid "Failed to write NTFS boot reserve file. Please confirm it is valid to create the provided file path, and try again."
+msgstr "無法寫入 NTFS 開機保留資訊檔。請確認可以在指定的路徑建立檔案，然後再試一次。"
+
+msgid "Refusing differential backup: destination {destination} is inside its base {base}. Nothing was written. Choose a backup-set folder (not a folder inside it) as the destination and try again."
+msgstr "拒絕差異備份：目的地 {destination} 位於其基準 {base} 之內。未寫入任何資料。請選擇備份資料夾本身（而不是其中的子資料夾）作為目的地，然後再試一次。"
+
+msgid "Differential backup not possible for {partition} ({reason}: {detail}); saving a full image of this partition instead."
+msgstr "{partition} 無法進行差異備份（{reason}：{detail}），改為儲存此分割區的完整映像。"
+
+msgid "Differential backup of {partition_name} ({filesystem}) to {destination} (base: {base})"
+msgstr "差異備份 {partition_name}（{filesystem}）到 {destination}（基準：{base}）"
+
+msgid "Differential backup fallback for {partition}: the partition is not compatible with base image {base} ({details}). Saving a full image of this partition instead."
+msgstr "{partition} 改用完整備份：此分割區與基準映像 {base} 不相容（{details}），改為儲存此分割區的完整映像。"
+
+msgid "({changed}/{total} changed 1 MiB chunks)"
+msgstr "（{changed}/{total} 個 1 MiB 區塊有變更）"
+
+msgid "Successful differential backup of partition {partition_name}"
+msgstr "已成功差異備份分割區 {partition_name}"
+
+msgid "(differential)"
+msgstr "（差異）"
+
+msgid "Differential backup requested against {base}, but no partition could be saved differentially; this folder is a regular standalone full backup."
+msgstr "已要求以 {base} 為基準進行差異備份，但沒有任何分割區能以差異方式儲存；此資料夾是一般的獨立完整備份。"
+
+msgid "Failed to write differential backup manifest into {path}: {error}"
+msgstr "無法將差異備份資訊清單寫入 {path}：{error}"
+
+msgid "Differential backup: {n} partition(s) saved as differences against base image {base}. Keep the base image folder next to this backup; both are required to restore."
+msgstr "差異備份：{n} 個分割區已以基準映像 {base} 的差異儲存。請將基準映像資料夾保留在此備份旁邊；還原時兩者缺一不可。"
+
+msgid "This backup point is incomplete: it is kept, marked incomplete, and never used as a differential base."
+msgstr "此備份時間點未完成：會保留並標示為未完成，但不會作為差異備份的基準。"
+
+msgid "Folder cannot be read"
+msgstr "無法讀取資料夾"
+
+msgid "Backup did not finish (no {filename})"
+msgstr "備份未完成，缺少 {filename}"
+
+msgid "Differential manifest is unreadable"
+msgstr "無法讀取差異備份資訊清單"
+
+msgid "Differential manifest is missing"
+msgstr "缺少差異備份資訊清單"
+
+msgid "No image for partition(s) {partitions}"
+msgstr "分割區 {partitions} 沒有映像"
+
+msgid "Image of partition {p} is damaged or truncated ({a} bytes on disk, {e} bytes expected)"
+msgstr "分割區 {p} 的映像已損壞或不完整（磁碟上 {a} 位元組，預期 {e} 位元組）"
+
+msgid "partclone.dd images"
+msgstr "partclone.dd 映像"
+
+msgid "{compression} compression"
+msgstr "{compression} 壓縮"
+
+msgid "dd images"
+msgstr "dd 映像"
+
+msgid "ntfsclone images"
+msgstr "ntfsclone 映像"
+
+msgid "no Partclone image that can be indexed"
+msgstr "沒有可建立索引的 Partclone 映像"
+
+msgid "{kinds} cannot be indexed (zstd / gzip / uncompressed Partclone only)"
+msgstr "{kinds}無法建立索引（僅支援 zstd／gzip／未壓縮的 Partclone 映像）"
+
+msgid "Initial Full ({t})"
+msgstr "初始完整備份（{t}）"
+
+msgid "Initial Full"
+msgstr "初始完整備份"
+
+msgid "{t} Full"
+msgstr "{t} 完整備份"
+
+msgid "Standalone Full"
+msgstr "獨立完整備份"
+
+msgid "No complete Full point in this folder ({r})"
+msgstr "此資料夾沒有已完成的完整備份（{r}）"
+
+msgid "incomplete"
+msgstr "未完成"
+
+msgid "The destination folder {p} is inside the backup folder {s} (through a symbolic link to {via}). A backup saved here would be mixed into that backup folder (or be invisible to Restore). Click Browse and choose the folder that contains it instead: {sug}"
+msgstr "目的地資料夾 {p} 位於備份資料夾 {s} 之內（透過指向 {via} 的符號連結）。存放在這裡的備份會混入該備份資料夾（或在「還原」中看不到）。請按「瀏覽」，改選包含它的資料夾：{sug}"
+
+msgid "The destination folder {p} is itself the backup folder {s}. A backup saved here would be mixed into that backup folder (or be invisible to Restore). Click Browse and choose the folder that contains it instead: {sug}"
+msgstr "目的地資料夾 {p} 本身就是備份資料夾 {s}。存放在這裡的備份會混入該備份資料夾（或在「還原」中看不到）。請按「瀏覽」，改選包含它的資料夾：{sug}"
+
+msgid "The destination folder {p} is inside the backup folder {s}. A backup saved here would be mixed into that backup folder (or be invisible to Restore). Click Browse and choose the folder that contains it instead: {sug}"
+msgstr "目的地資料夾 {p} 位於備份資料夾 {s} 之內。存放在這裡的備份會混入該備份資料夾（或在「還原」中看不到）。請按「瀏覽」，改選包含它的資料夾：{sug}"
+
+msgid "device name changed"
+msgstr "裝置名稱已變更"
+
+msgid "Selected folder is not a full backup: {path}"
+msgstr "選取的資料夾不是完整備份：{path}"
+
+msgid "Differential backup into {path} is not possible: {reason}. Choose Full (new full point in this folder) or New Folder."
+msgstr "無法在 {path} 中進行差異備份：{reason}。請選擇「完整」（在此資料夾新增完整備份時間點）或「新資料夾」。"
+
+msgid "Differential base folder does not exist: {path}"
+msgstr "差異備份的基準資料夾不存在：{path}"
+
+msgid "Differential base folder {base} is not a Full point of backup folder {path}"
+msgstr "差異備份的基準資料夾 {base} 不是備份資料夾 {path} 的完整備份時間點"
+
+msgid "Cannot read differential base folder {base}: {error}"
+msgstr "無法讀取差異備份的基準資料夾 {base}：{error}"
+
+msgid "Differential base folder {base} is itself a differential backup; choose a Full point."
+msgstr "差異備份的基準資料夾 {base} 本身就是差異備份；請選擇完整備份時間點。"
+
+msgid "Differential base folder {base} is an incomplete backup ({reason}); choose a complete Full point."
+msgstr "差異備份的基準資料夾 {base} 是未完成的備份（{reason}）；請選擇已完成的完整備份時間點。"
+
+msgid "not a recovery point of this folder"
+msgstr "不是此資料夾的時間點"
+
+msgid "Differential base folder {base} cannot be used: {problem}"
+msgstr "無法使用差異備份的基準資料夾 {base}：{problem}"
+
+msgid "Selected backup folder does not exist: {path}"
+msgstr "選取的備份資料夾不存在：{path}"
+
+msgid "Selected backup folder {path} is inside the backup folder {set_dir} (a recovery point, not a backup-set folder)."
+msgstr "選取的備份資料夾 {path} 位於備份資料夾 {set_dir} 之內（這是時間點，不是備份資料夾）。"
+
+msgid "Selected folder is not a full backup folder: {path}"
+msgstr "選取的資料夾不是完整備份資料夾：{path}"
+
+msgid "Please enter a valid folder / snapshot name (no slashes or '..')."
+msgstr "請輸入有效的資料夾／時間點名稱（不可包含斜線或「..」）。"
+
+msgid "Please select a destination folder first."
+msgstr "請先選擇目的地資料夾。"
+
+msgid "Unknown backup action: {action}"
+msgstr "未知的備份動作：{action}"
+
+msgid "Two drives ({a} and {b}) cannot write to the same destination folder: {path}"
+msgstr "兩台磁碟機（{a} 與 {b}）不能寫入同一個目的地資料夾：{path}"
+
+msgid "{drive}: base backup {base}"
+msgstr "{drive}：基準備份 {base}"
+
+msgid "{drive}: no base backup (every partition is saved as a full copy)"
+msgstr "{drive}：沒有基準備份（每個分割區都會完整儲存）"
+
+msgid "The drive name changed (base: {old}, now: {new}): every partition is saved as a full copy."
+msgstr "磁碟機名稱已變更（基準：{old}，目前：{new}）：每個分割區都會完整儲存。"
+
+msgid "In the base backup but not selected (not saved this time): {parts}"
+msgstr "在基準備份中但未選取（這次不儲存）：{parts}"
+
+msgid "Partitions without an index are saved as a full copy. To save only their changes, go back to Step 4 and build the index first."
+msgstr "沒有索引的分割區會完整儲存。若只想儲存變更部分，請回到第 4 步先建立索引。"
+
+msgid "[Differential]"
+msgstr "[差異]"
+
+msgid "[Full · Initial]"
+msgstr "[完整 · 初始]"
+
+msgid "[Full]"
+msgstr "[完整]"
+
+msgid "[Incomplete]"
+msgstr "[未完成]"
+
+msgid "Base: {base} (NOT FOUND)"
+msgstr "基準：{base}（找不到）"
+
+msgid "Base: {base}"
+msgstr "基準：{base}"
+
+msgid "folder root"
+msgstr "資料夾根目錄"
+
+msgid "bzip2"
+msgstr "bzip2"
+
+msgid "Source drive cannot containing RAID member filesystem. The RAID device may be available as as eg, /dev/md0 or /dev/md127."
+msgstr "來源磁碟機不能包含 RAID 成員檔案系統。RAID 裝置可能以 /dev/md0 或 /dev/md127 等名稱提供。"
+
+msgid "No source drive selected. Please select source drive to clone"
+msgstr "尚未選取來源磁碟機。請選取要複製的來源磁碟機"
+
+msgid "Unable to process {source}:"
+msgstr "無法處理 {source}："
+
+msgid "No destination drive selected. Please select destination drive to overwrite"
+msgstr "尚未選取目的地磁碟機。請選取要覆寫的目的地磁碟機"
+
+msgid "Recovery Point (Point-in-Time Restore)"
+msgstr "時間點（還原到指定時間點）"
+
+msgid "Recovery Points (Verify)"
+msgstr "時間點（驗證）"
+
+msgid "Recovery Point (Image Explorer)"
+msgstr "時間點（映像總管）"
+
+msgid "Verify all recovery points in this folder (default)"
+msgstr "驗證此資料夾中的所有時間點（預設）"
+
+msgid "Verify only the selected recovery point"
+msgstr "只驗證選取的時間點"
+
+msgid "{folders} folders selected ({multi} with several recovery points): every recovery point inside each selected folder is verified ({total} images, oldest first)."
+msgstr "已選取 {folders} 個資料夾（其中 {multi} 個有多個時間點）：會驗證每個選取資料夾中的所有時間點（共 {total} 個映像，由舊到新）。"
+
+msgid "This backup-set folder contains {count} recovery points (newest first). Choose the point in time to restore:"
+msgstr "此備份資料夾包含 {count} 個時間點（由新到舊）。請選擇要還原的時間點："
+
+msgid "This backup-set folder contains {count} recovery points (newest first)."
+msgstr "此備份資料夾包含 {count} 個時間點（由新到舊）。"
+
+msgid "This backup-set folder contains {count} recovery points (newest first). Choose a Full point to mount:"
+msgstr "此備份資料夾包含 {count} 個時間點（由新到舊）。請選擇要掛載的完整備份時間點："
+
+msgid "Point in time"
+msgstr "時間點"
+
+msgid "Type"
+msgstr "類型"
+
+msgid "Base"
+msgstr "基準"
+
+msgid "Data"
+msgstr "資料量"
+
+msgid "Folder"
+msgstr "資料夾"
+
+msgid "Notes"
+msgstr "備註"
+
+msgid "latest"
+msgstr "最新"
+
+msgid "Incomplete: {reason}"
+msgstr "未完成：{reason}"
+
+msgid "{n} incomplete differential point(s) (interrupted backups) cannot be used and are skipped."
+msgstr "{n} 個未完成的差異時間點（中斷的備份）無法使用，已略過。"
+
+msgid "This differential point is incomplete ({reason}) and cannot be used. Choose another point."
+msgstr "此差異時間點未完成（{reason}），無法使用。請選擇其他時間點。"
+
+msgid "Warning: this Full point is INCOMPLETE ({reason}). Only the partitions that were saved can be restored; choose a complete point to restore the whole drive."
+msgstr "警告：此完整備份時間點「未完成」（{reason}）。只能還原已儲存的分割區；若要還原整台磁碟機，請選擇已完成的時間點。"
+
+msgid "The Base of this differential point was not found: restoring it will fail. Choose another point or copy the Base folder back."
+msgstr "找不到此差異時間點的基準：還原將會失敗。請選擇其他時間點，或將基準資料夾複製回來。"
+
+msgid "Restores {point}: rebuilt from its Base plus the differential data."
+msgstr "將還原 {point}：由其基準加上差異資料重建。"
+
+msgid "Restores {point} (standalone full image)."
+msgstr "將還原 {point}（獨立完整映像）。"
+
+msgid "Only {point} will be verified."
+msgstr "只會驗證 {point}。"
+
+msgid "All {count} recovery points of this folder will be verified (oldest first)."
+msgstr "將驗證此資料夾的全部 {count} 個時間點（由舊到新）。"
+
+msgid "Image Explorer cannot mount a differential point directly (it needs its Base). Choose a [Full] point to mount it."
+msgstr "映像總管無法直接掛載差異時間點（需要其基準）。請選擇 [完整] 時間點來掛載。"
+
+msgid "Mounts {point}."
+msgstr "將掛載 {point}。"
+
+msgid "Warning: this Full point is INCOMPLETE ({reason}); some partitions are missing."
+msgstr "警告：此完整備份時間點「未完成」（{reason}），缺少部分分割區。"
+
+msgid "The list of recovery points was refreshed. Check the selected recovery point, then press Next again."
+msgstr "時間點清單已重新整理。請確認選取的時間點，然後再按一次「下一步」。"
+
+msgid "Build All Missing Indexes (.rzbhash)..."
+msgstr "建立所有缺少的索引（.rzbhash）..."
+
+msgid "Read the differential bases of every drive (read-only) and create their missing Info-bhash-<partition>.rzbhash index files."
+msgstr "讀取每台磁碟機的差異備份基準（唯讀），並建立缺少的 Info-bhash-<partition>.rzbhash 索引檔。"
+
+msgid "Differential Backup was selected on Step 4, but it requires zstd or gzip compression. With this compression format every partition is saved as a full image."
+msgstr "第 4 步選擇了差異備份，但差異備份需要 zstd 或 gzip 壓縮。使用此壓縮格式時，每個分割區都會以完整映像儲存。"
+
+msgid "Select the source drive(s) to back up on Step 1 first."
+msgstr "請先在第 1 步選取要備份的來源磁碟機。"
+
+msgid "Drive {index}: {drive}"
+msgstr "磁碟機 {index}：{drive}"
+
+msgid "{count} partition(s) selected"
+msgstr "已選取 {count} 個分割區"
+
+msgid "New Folder (Full Backup)"
+msgstr "新資料夾（完整備份）"
+
+msgid "Create a new backup-set folder with a full backup of this drive."
+msgstr "建立新的備份資料夾，存放此磁碟機的完整備份。"
+
+msgid "creates a new backup-set folder (full backup with seekable .rzidx + block-hash .rzbhash)"
+msgstr "建立新的備份資料夾（完整備份，含可快速定位的 .rzidx 與區塊雜湊 .rzbhash）"
+
+msgid "No existing backup-set folder of this drive was found in the destination folder."
+msgstr "目的地資料夾中找不到此磁碟機既有的備份資料夾。"
+
+msgid "Differential"
+msgstr "差異"
+
+msgid "Add a differential point to snapshots/ (base: {base})."
+msgstr "在 snapshots/ 中新增差異時間點（基準：{base}）。"
+
+msgid "Differential is not possible: {reason}. Choose Full or New Folder."
+msgstr "無法進行差異備份：{reason}。請選擇「完整」或「新資料夾」。"
+
+msgid "Full"
+msgstr "完整"
+
+msgid "Add a new full point to snapshots/ of this folder (timeline is kept)."
+msgstr "在此資料夾的 snapshots/ 中新增完整備份時間點（保留既有時間軸）。"
+
+msgid "Build Index (.rzbhash)..."
+msgstr "建立索引（.rzbhash）..."
+
+msgid "Read {base} (read-only) and create its missing Info-bhash-<partition>.rzbhash index files."
+msgstr "讀取 {base}（唯讀），並建立缺少的 Info-bhash-<partition>.rzbhash 索引檔。"
+
+msgid "Plan:"
+msgstr "規劃："
+
+msgid "nothing can be saved in this destination folder (see the message above)."
+msgstr "此目的地資料夾無法儲存任何備份（請見上方訊息）。"
+
+msgid "new folder in {parent} (named on Step 5) · {count} partition(s) FULL with .rzidx + .rzbhash"
+msgstr "在 {parent} 中建立新資料夾（於第 5 步命名）· {count} 個分割區完整備份，含 .rzidx 與 .rzbhash"
+
+msgid "{name}/snapshots/<Step 5 name>-full · {count} partition(s) FULL (new restore point; existing timeline kept)"
+msgstr "{name}/snapshots/<第 5 步名稱>-full · {count} 個分割區完整備份（新增時間點，保留既有時間軸）"
+
+msgid "Differential is not possible: device name changed ({old} -> {new}). Choose Full or New Folder."
+msgstr "無法進行差異備份：裝置名稱已變更（{old} -> {new}）。請選擇「完整」或「新資料夾」。"
+
+msgid "{name}/snapshots/<Step 5 name>-diff"
+msgstr "{name}/snapshots/<第 5 步名稱>-diff"
+
+msgid "{n} DIFF"
+msgstr "{n} 個差異"
+
+msgid "{n} FULL"
+msgstr "{n} 個完整"
+
+msgid "{n} waiting for .rzbhash"
+msgstr "{n} 個待建立 .rzbhash"
+
+msgid "new partition(s) saved as full: {parts}"
+msgstr "新分割區將完整儲存：{parts}"
+
+msgid "The base has no .rzbhash index yet: click 'Build Index (.rzbhash)...' or choose Full / New Folder."
+msgstr "基準尚未建立 .rzbhash 索引：請按「建立索引（.rzbhash）...」，或選擇「完整」／「新資料夾」。"
+
+msgid "{count} partition(s) of the base are not indexed yet ({size} to read): click 'Build Index (.rzbhash)...', otherwise they are saved as full."
+msgstr "基準中有 {count} 個分割區尚未建立索引（需讀取 {size}）：請按「建立索引（.rzbhash）...」，否則這些分割區會完整儲存。"
+
+msgid "{count} drive(s) use a differential base with missing .rzbhash index files: {drives}"
+msgstr "{count} 台磁碟機使用的差異備份基準缺少 .rzbhash 索引檔：{drives}"
+
+msgid "Default: Differential into the newest matching backup-set folder of each drive (New Folder when none matches). Folders are matched to each drive by partition UUID (blkid.list), drive name and model/size."
+msgstr "預設：每台磁碟機差異備份到最新的相符備份資料夾（沒有相符時建立新資料夾）。比對依據為分割區 UUID（blkid.list）、磁碟機名稱，以及型號／容量。"
+
+msgid "Automatically filtered out {count} backup folder(s) of other computers / other drives."
+msgstr "已自動排除 {count} 個屬於其他電腦／其他磁碟機的備份資料夾。"
+
+msgid "{count} older flat differential folder(s) (v2.0-v2.2) remain restorable from Restore / Verify."
+msgstr "{count} 個舊版（v2.0–v2.2）平鋪式差異備份資料夾仍可透過「還原」／「驗證」使用。"
+
+msgid ""
+"Cannot create the .rzbhash index: the base backup folder is read-only (or not writable):\n"
+"\n"
+"{folders}\n"
+"\n"
+"Nothing was changed. Choose Full or New Folder (Full Backup), or a base backup on a writable drive."
+msgstr ""
+"無法建立 .rzbhash 索引：基準備份資料夾為唯讀（或無法寫入）：\n"
+"\n"
+"{folders}\n"
+"\n"
+"未變更任何資料。請選擇「完整」或「新資料夾（完整備份）」，或改用位於可寫入磁碟機上的基準備份。"
+
+msgid ""
+"Build the differential base index for {count} partition(s) ({size} of backup data to read) in:\n"
+"\n"
+"{folders}\n"
+"\n"
+"Original backup split files are opened read-only and never modified. Only Info-bhash-<part>.rzbhash sidecar files will be created."
+msgstr ""
+"將為 {count} 個分割區建立差異備份基準索引（需讀取 {size} 的備份資料），位置：\n"
+"\n"
+"{folders}\n"
+"\n"
+"原始備份分割檔只會以唯讀方式開啟，絕不會被修改；只會另外建立 Info-bhash-<part>.rzbhash 附屬檔。"
+
+msgid "Build Base Index (.rzbhash)?"
+msgstr "要建立基準索引（.rzbhash）嗎？"
+
+msgid "Building differential base index (.rzbhash)"
+msgstr "正在建立差異備份基準索引（.rzbhash）"
+
+msgid "Preparing…"
+msgstr "正在準備…"
+
+msgid "Original backup files are only read, never modified."
+msgstr "原始備份檔只會被讀取，絕不會被修改。"
+
+msgid "Cancelling… (finishing the current block)"
+msgstr "正在取消…（完成目前的區塊）"
+
+msgid "{done} / {total} read · {rate:.1f} MB/s · ETA {eta}"
+msgstr "已讀取 {done} / {total} · {rate:.1f} MB/s · 剩餘 {eta}"
+
+msgid "Built {built} .rzbhash index file(s)."
+msgstr "已建立 {built} 個 .rzbhash 索引檔。"
+
+msgid "Skipped (not Partclone v0002): {parts}."
+msgstr "已略過（不是 Partclone v0002）：{parts}。"
+
+msgid "Cancelled: the remaining partitions were not indexed."
+msgstr "已取消：其餘分割區未建立索引。"
+
+msgid "Errors (these partitions will be saved as full):"
+msgstr "錯誤（這些分割區將完整儲存）："
+
+msgid "Destination preview"
+msgstr "目的地預覽"
+
+msgid "(updates as you type):"
+msgstr "（隨輸入即時更新）："
+
+msgid "New Folder"
+msgstr "新資料夾"
+
+msgid "Diff"
+msgstr "差異"
+
+msgid "(already exists)"
+msgstr "（已存在）"
+
+msgid "{dk}: differential base = {base}"
+msgstr "{dk}：差異備份基準 = {base}"
+
+msgid "A destination folder with this name already exists: please choose a different name."
+msgstr "已有同名的目的地資料夾：請改用其他名稱。"
+
+msgid "Backup Mode:"
+msgstr "備份模式："
+
+msgid "Seekable Index + 1 MiB Block-Hash"
+msgstr "快速定位索引 + 1 MiB 區塊雜湊"
+
+msgid "Full (Seekable Index + 1 MiB Block-Hash)"
+msgstr "完整備份（快速定位索引 + 1 MiB 區塊雜湊）"
+
+msgid "Differential (Base: {base})"
+msgstr "差異備份（基準：{base}）"
+
+msgid "Differential backup requires zstd or gzip compression; partitions will be saved as full images."
+msgstr "差異備份需要 zstd 或 gzip 壓縮；分割區將以完整映像儲存。"
+
+msgid "Per-partition plan (differential drives):"
+msgstr "各分割區規劃（差異備份的磁碟機）："
+
+msgid "Recovery point"
+msgstr "時間點"
+
+msgid ""
+"Reminder: Mounting large gzipped-compressed images WILL be UNUSABLY slow.\n"
+"\n"
+"gzip is the default compression format used by Clonezilla and Rescuezilla. If Rescuezilla doesn't cleanly unmount the image being explored a reboot may be required.\n"
+"\n"
+"If you want the best experience with very large images with this BETA feature, it is highly recommended you make an image WITHOUT COMPRESSION.\n"
+"\n"
+"Are you sure you want to continue?"
+msgstr ""
+"提醒：掛載大型 gzip 壓縮映像「會慢到無法使用」。\n"
+"\n"
+"gzip 是再生龍（Clonezilla）與救援龍（Rescuezilla）的預設壓縮格式。如果 Rescuezilla 未能正常卸載正在瀏覽的映像，可能需要重新開機。\n"
+"\n"
+"若要讓這項測試版功能在超大型映像上有最佳體驗，強烈建議建立「不壓縮」的映像。\n"
+"\n"
+"確定要繼續嗎？"
+
+msgid ""
+"Image Explorer (beta) does not mount differential (rzdiff) images directly.\n"
+"\n"
+"Use SeekZilla Browser for instant rootless browsing, or flatten to a standalone full image with diff_synthesizer merge."
+msgstr ""
+"映像總管（測試版）無法直接掛載差異（rzdiff）映像。\n"
+"\n"
+"請使用 SeekZilla Browser 即時瀏覽（不需 root），或以 diff_synthesizer merge 合併成獨立的完整映像。"
+
+msgid "[{count} points]"
+msgstr "[{count} 個時間點]"
+
+msgid "Support for virtual machine images is still experimental."
+msgstr "虛擬機器映像的支援仍屬實驗性質。"
+
+msgid "Scanning snapshot: {filename}"
+msgstr "正在掃描時間點：{filename}"
+
+msgid "Please ensure the server and exported path are correct, and try again."
+msgstr "請確認伺服器與匯出路徑正確，然後再試一次。"
+
+msgid "No changes needed for NTFS filesystem geometry of {ntfs_device}"
+msgstr "{ntfs_device} 的 NTFS 檔案系統幾何參數不需變更"
+
+msgid "Unable to load differential backup support: {error}"
+msgstr "無法載入差異備份功能：{error}"
+
+msgid "Unable to read differential manifest: {error}"
+msgstr "無法讀取差異備份資訊清單：{error}"
+
+msgid "Differential backup manifest is invalid: {error}"
+msgstr "差異備份資訊清單無效：{error}"
+
+msgid "[Diff <- {base}]"
+msgstr "[差異 <- {base}]"
+
+msgid "[Diff]"
+msgstr "[差異]"
+
+msgid "Destination device"
+msgstr "目的地裝置"
+
+msgid "Failed to refresh kernel partition table. This can happen if another process is accessing the partition table."
+msgstr "無法重新整理核心的分割表。如果有其他程序正在存取分割表，就可能發生這種情況。"
+
+msgid "Starting Logical Volume Manager (LVM) Logical Volumes…"
+msgstr "正在啟動邏輯磁碟區管理員（LVM）的邏輯磁碟區…"
+
+msgid "Unable to find restore type for partition: {image_key}"
+msgstr "找不到分割區的還原類型：{image_key}"
+
+msgid "Differential backup restore failed for: {partitions}"
+msgstr "下列分割區的差異備份還原失敗：{partitions}"
+
+msgid "(differential backup)"
+msgstr "（差異備份）"
+
+msgid ""
+"Cannot restore {destination_partition}: {binary}: Not found\n"
+"\n"
+"Partition {image_key} cannot be restored unless this utility is installed."
+msgstr ""
+"無法還原 {destination_partition}：找不到 {binary}\n"
+"\n"
+"必須安裝這個工具程式，才能還原分割區 {image_key}。"
+
+msgid "Unable to start: {command}"
+msgstr "無法啟動：{command}"
+
+msgid ""
+"The command used internally was:\n"
+"\n"
+msgstr ""
+"內部使用的指令：\n"
+"\n"
+
+msgid "{binary} exit code {rc}"
+msgstr "{binary} 結束代碼 {rc}"
+
+msgid "(differential, Base: {base})"
+msgstr "（差異備份，基準：{base}）"
+
+msgid "differential synthesizer error"
+msgstr "差異合成器錯誤"
+
+msgid "base image mismatch (the Base image is not the one this differential backup was taken against)"
+msgstr "基準映像不符（此基準映像不是這份差異備份當初所依據的映像）"
+
+msgid "base image corruption (Base image data does not match its block-hash index: bit rot or tampering)"
+msgstr "基準映像損毀（基準映像資料與其區塊雜湊索引不符：可能是資料劣化或遭竄改）"
+
+msgid "differential backup corruption (differential metadata or delta data is damaged)"
+msgstr "差異備份損毀（差異中繼資料或差異資料已損壞）"
+
+msgid "broken pipe (the consumer process exited early)"
+msgstr "管線中斷（接收端程序提早結束）"
+
+msgid "Differential backup support is unavailable: {error}"
+msgstr "無法使用差異備份功能：{error}"
+
+msgid "(unknown)"
+msgstr "（未知）"
+
+msgid ""
+"This is a SeekZilla differential backup. It only contains the blocks that changed since its Base image and cannot be used without it.\n"
+"Required Base image folder: {required}\n"
+"Expected location: next to the differential backup folder {diff_dir}\n"
+"Copy or mount the Base image folder there (unchanged), then try again.\n"
+"Details: {details}"
+msgstr ""
+"這是 SeekZilla 差異備份，只包含自基準映像以來有變更的區塊，沒有基準映像就無法使用。\n"
+"需要的基準映像資料夾：{required}\n"
+"預期位置：差異備份資料夾 {diff_dir} 的旁邊\n"
+"請將基準映像資料夾（原封不動）複製或掛載到該處，然後再試一次。\n"
+"詳細資訊：{details}"
+
+msgid "differential synthesizer failed"
+msgstr "差異合成器執行失敗"
+
+msgid "diff_synthesizer exit code {rc}: {cause}"
+msgstr "diff_synthesizer 結束代碼 {rc}：{cause}"
+
+msgid "Verify cancelled by user."
+msgstr "使用者已取消驗證。"
+
+msgid "Error verifying image: "
+msgstr "驗證映像時發生錯誤："
+
+msgid "⚠"
+msgstr "⚠"
+
+msgid "Partition {partition}"
+msgstr "分割區 {partition}"
+
+msgid "Differential backup verification failed for: {partitions}"
+msgstr "下列分割區的差異備份驗證失敗：{partitions}"
+
+msgid "partclone.chkimg exit code {rc}"
+msgstr "partclone.chkimg 結束代碼 {rc}"
+
+msgid ""
+"<b>{heading}</b>\n"
+"\n"
+"{message}"
+msgstr ""
+"<b>{heading}</b>\n"
+"\n"
+"{message}"
+
+msgid "{name}  ({found}/{total} drives · Device name changed)"
+msgstr "{name}  （{found}/{total} 台磁碟機 · 裝置名稱已變更）"
+
+msgid "{name}  [Device name changed: {old} -> {new}]"
+msgstr "{name}  [裝置名稱已變更：{old} -> {new}]"
+
+msgid "{name}  ({found}/{total} drives · Ready)"
+msgstr "{name}  （{found}/{total} 台磁碟機 · 就緒）"
+
+msgid "{name}  ({found}/{total} drives · Index not built)"
+msgstr "{name}  （{found}/{total} 台磁碟機 · 尚未建立索引）"
+
+msgid "{name}  [Ready]"
+msgstr "{name}  [就緒]"
+
+msgid "{name}  [Index not built]"
+msgstr "{name}  [尚未建立索引]"
+
+msgid "{name} ({found}/{total} drives)"
+msgstr "{name}（{found}/{total} 台磁碟機）"
+
+msgid "no complete Full backup"
+msgstr "沒有已完成的完整備份"
+
+msgid "the Full backup of {date} (folder root)"
+msgstr "{date} 的完整備份（資料夾根目錄）"
+
+msgid "the Full backup of {date} (snapshots/{name})"
+msgstr "{date} 的完整備份（snapshots/{name}）"
+
+msgid "only the changes are saved"
+msgstr "只儲存變更部分"
+
+msgid "full copy: not in the base backup"
+msgstr "完整儲存：基準備份中沒有此分割區"
+
+msgid "full copy: the base has no index for it yet"
+msgstr "完整儲存：基準尚未替它建立索引"
+
+msgid "full copy: this backup format cannot be indexed"
+msgstr "完整儲存：此備份格式無法建立索引"
+
+msgid "full copy (new folder)"
+msgstr "完整儲存（新資料夾）"
+
+msgid "full copy (new Full point)"
+msgstr "完整儲存（新的完整備份時間點）"
+
+msgid "full copy: the file system changed since the base backup"
+msgstr "完整儲存：檔案系統與基準備份時不同"
+
+msgid "full copy: the drive name changed since the base backup"
+msgstr "完整儲存：磁碟機名稱與基準備份時不同"
+
+msgid "full copy: no base backup for this drive"
+msgstr "完整儲存：此磁碟機沒有基準備份"
+
+msgid "full copy"
+msgstr "完整儲存"
+
+msgid "No partition of this drive is selected."
+msgstr "此磁碟機沒有選取任何分割區。"
+
+msgid "All {count} partitions: {outcome}."
+msgstr "全部 {count} 個分割區：{outcome}。"
+
+msgid "{partition} ({details}): {outcome}"
+msgstr "{partition}（{details}）：{outcome}"
+
+msgid "{partition}: {outcome}"
+msgstr "{partition}：{outcome}"
+
+msgid "Latest"
+msgstr "最新"
+
+msgid "The backup folder of this drive with the newest backup."
+msgstr "此磁碟機最近一次備份所在的備份資料夾。"
+
+msgid "Recovery points: {count}"
+msgstr "時間點：{count}"
+
+msgid "The index (Info-bhash-<partition>.rzbhash files next to the Full backup) lets a differential backup save only the changes."
+msgstr "有了索引（完整備份旁的 Info-bhash-<partition>.rzbhash 檔），差異備份就能只儲存變更部分。"
+
+msgid "Full only: drive name changed"
+msgstr "僅能完整：磁碟機名稱已變更"
+
+msgid "Saved when this drive was named {old}; it is now {new}."
+msgstr "儲存時此磁碟機名稱為 {old}，目前為 {new}。"
+
+msgid "Full only: no complete Full backup"
+msgstr "僅能完整：無已完成的完整備份"
+
+msgid "Full only: cannot be indexed"
+msgstr "僅能完整：無法建立索引"
+
+msgid "Index: complete"
+msgstr "索引：完整"
+
+msgid "Index: not built"
+msgstr "索引：尚未建立"
+
+msgid "Index: incomplete ({done}/{total})"
+msgstr "索引：未完成（{done}/{total}）"
+
+msgid "Interrupted backups: {count}"
+msgstr "中斷的備份：{count}"
+
+msgid "Interrupted or failed backups are never used as a base."
+msgstr "中斷或失敗的備份絕不會被當作基準。"
+
+msgid "Differential (incomplete)"
+msgstr "差異（未完成）"
+
+msgid "Full (initial)"
+msgstr "完整（初始）"
+
+msgid "Full (initial, incomplete)"
+msgstr "完整（初始，未完成）"
+
+msgid "Full (incomplete)"
+msgstr "完整（未完成）"
+
+msgid "Newest backup: {time} ({type})"
+msgstr "最近一次備份：{time}（{type}）"
+
+msgid "This backup"
+msgstr "本次備份"
+
+msgid "Full, new folder"
+msgstr "完整（新資料夾）"
+
+msgid "This backup creates a new backup folder with a Full backup; later differential backups can be based on it."
+msgstr "本次備份會建立新的備份資料夾並存放完整備份；之後的差異備份可依此為基準。"
+
+msgid "+{count} older"
+msgstr "+{count} 個更早"
+
+msgid "+{count} more"
+msgstr "+{count} 個"
+
+msgid "Differential (not possible)"
+msgstr "差異（無法使用）"
+
+msgid "This backup is a new Full point; later differential backups will be based on it."
+msgstr "本次備份是新的完整備份時間點；之後的差異備份會依此為基準。"
+
+msgid "This backup saves only the changes since the Full backup of {date}."
+msgstr "本次備份只儲存 {date} 完整備份之後的變更部分。"
+
+msgid "Only the changes cannot be saved into this folder: it was made when this drive had another device name ({old}, now {new}). Choose Full or New backup folder."
+msgstr "無法只將變更部分存入此資料夾：它建立時此磁碟機的裝置名稱不同（當時 {old}，目前 {new}）。請選擇「完整」或「新備份資料夾」。"
+
+msgid "Only the changes cannot be saved into this folder: {reason}. Choose Full or New backup folder."
+msgstr "無法只將變更部分存入此資料夾：{reason}。請選擇「完整」或「新備份資料夾」。"
+
+msgid "To save only changes, the index of the base must be built first ({size} to read). Or choose Full / New backup folder."
+msgstr "若要只儲存變更部分，必須先建立基準的索引（需讀取 {size}）。或選擇「完整」／「新備份資料夾」。"
+
+msgid "The base has no index, so only the changes cannot be saved. Choose Full / New backup folder."
+msgstr "基準沒有索引，因此無法只儲存變更部分。請選擇「完整」／「新備份資料夾」。"
+
+msgid "Index incomplete: {done} of {total} partitions are indexed. Partitions without an index are saved as a full copy this time ({size}); click Continue Building Index… to finish it."
+msgstr "索引未完成：{total} 個分割區中已有 {done} 個建立索引。沒有索引的分割區這次會完整儲存（{size}）；按一下「繼續建立索引…」即可完成。"
+
+msgid "Saved to: {folder}/snapshots/ (the name is chosen on the next step)"
+msgstr "儲存到：{folder}/snapshots/（名稱在下一步設定）"
+
+msgid "Saved to: a new folder in {parent} (the name is chosen on the next step)"
+msgstr "儲存到：{parent} 中的新資料夾（名稱在下一步設定）"
+
+msgid "none"
+msgstr "無"
+
+msgid ""
+"Finished (index kept): {done}\n"
+"Not finished: {left}\n"
+"\n"
+"You can continue later: click Continue Building Index…. Until then, partitions without an index are saved as a full copy."
+msgstr ""
+"已完成（保留索引）：{done}\n"
+"未完成：{left}\n"
+"\n"
+"之後可以按一下「繼續建立索引…」接著做。在那之前，沒有索引的分割區會完整儲存。"
+
+msgid "Index building was cancelled"
+msgstr "已取消建立索引"
+
+msgid "Differential backup into the existing folder {name}: only the changes since {base} are saved."
+msgstr "差異備份到既有資料夾 {name}：只儲存 {base} 之後的變更部分。"
+
+msgid "New Full point in the existing folder {name} (its earlier backups are kept)."
+msgstr "在既有資料夾 {name} 中新增完整備份時間點（保留先前的備份）。"
+
+msgid "New backup folder with a Full backup (with seekable index and block-hash index)."
+msgstr "新備份資料夾，存放完整備份（含快速定位索引與區塊雜湊索引）。"
+
+msgid "New backup folder with a Full backup."
+msgstr "新備份資料夾，存放完整備份。"
+
+msgid ""
+"{a} and {b} both chose the backup folder {folder}.\n"
+"\n"
+"Each backup folder holds one drive: choose a different folder or New backup folder for one of them."
+msgstr ""
+"{a} 與 {b} 都選了備份資料夾 {folder}。\n"
+"\n"
+"每個備份資料夾只能存放一台磁碟機：請替其中一台改選其他資料夾或「新備份資料夾」。"
+
+msgid ""
+"{dk}: the selected backup folder is no longer available:\n"
+"{folder}\n"
+"\n"
+"Choose New backup folder, or click Browse to rescan the destination."
+msgstr ""
+"{dk}：選取的備份資料夾已無法使用：\n"
+"{folder}\n"
+"\n"
+"請選擇「新備份資料夾」，或按一下「瀏覽」重新掃描目的地。"
+
+msgid ""
+"{dk}: the backup folder {name} was saved when this drive had a different device name ({old} -> {new}).\n"
+"\n"
+"Saving only the changes requires matching partition names. Choose Full or New backup folder for this drive, or reboot if your drives were detected in a different order."
+msgstr ""
+"{dk}：備份資料夾 {name} 儲存時，此磁碟機的裝置名稱不同（{old} -> {new}）。\n"
+"\n"
+"只儲存變更部分需要分割區名稱一致。請替此磁碟機選擇「完整」或「新備份資料夾」；如果是磁碟機偵測順序改變，也可以重新開機。"
+
+msgid ""
+"{dk}: only the changes cannot be saved into {name}: {reason}.\n"
+"\n"
+"An interrupted or failed backup is never used as a base. Choose Full (a new Full point in this folder) or New backup folder for this drive."
+msgstr ""
+"{dk}：無法只將變更部分存入 {name}：{reason}。\n"
+"\n"
+"中斷或失敗的備份絕不會被當作基準。請替此磁碟機選擇「完整」（在此資料夾新增完整備份時間點）或「新備份資料夾」。"
+
+msgid ""
+"{dk}: only the changes cannot be saved into {name}: {reason}.\n"
+"\n"
+"Choose Full (a new Full point in this folder) or New backup folder for this drive."
+msgstr ""
+"{dk}：無法只將變更部分存入 {name}：{reason}。\n"
+"\n"
+"請替此磁碟機選擇「完整」（在此資料夾新增完整備份時間點）或「新備份資料夾」。"
+
+msgid ""
+"{dk}: to save only the changes into {name}, the index of its base ({base}) must be built first.\n"
+"\n"
+"Click Build Index… next to the folder (your backup files are only read, never changed), or choose Full or New backup folder for this drive."
+msgstr ""
+"{dk}：若要只將變更部分存入 {name}，必須先建立其基準（{base}）的索引。\n"
+"\n"
+"請按一下資料夾旁的「建立索引…」（只會讀取您的備份檔，絕不會修改），或替此磁碟機選擇「完整」或「新備份資料夾」。"
+
+msgid ""
+"{dk}: the backup folder chosen for the differential backup is no longer listed:\n"
+"{folder}\n"
+"\n"
+"Go back to Step 4, click Browse to rescan the destination and choose again."
+msgstr ""
+"{dk}：差異備份所選的備份資料夾已不在清單中：\n"
+"{folder}\n"
+"\n"
+"請回到第 4 步，按一下「瀏覽」重新掃描目的地後再選一次。"
+
+msgid "{dk}: {name} has no complete Full backup to use as the base."
+msgstr "{dk}：{name} 沒有可當作基準的已完成完整備份。"
+
+msgid "[Differential] [Incomplete]"
+msgstr "[差異] [未完成]"
+
+msgid "[Full · Initial] [Incomplete]"
+msgstr "[完整 · 初始] [未完成]"
+
+msgid "[Full] [Incomplete]"
+msgstr "[完整] [未完成]"
+
+msgid "No source drive selected. Please select source drive to backup"
+msgstr "尚未選取來源磁碟機。請選取要備份的來源磁碟機"
+
+msgid ""
+"({drive}) Backup of drives without a partition table *and* no filesystem is not yet supported by current version of Rescuezilla.\n"
+"\n"
+"Support for this will be added in a future version."
+msgstr ""
+"（{drive}）目前版本的 Rescuezilla 尚不支援備份「沒有分割表*而且*沒有檔案系統」的磁碟機。\n"
+"\n"
+"未來版本會加入這項支援。"
+
+msgid "Nothing selected!"
+msgstr "尚未選取任何項目！"
+
+msgid ""
+"There already exists a folder with the same name: {folder}\n"
+"\n"
+"Please select a different name for the backup image."
+msgstr ""
+"已有同名的資料夾：{folder}\n"
+"\n"
+"請替備份映像改用其他名稱。"
+
+msgid "No image selected"
+msgstr "尚未選取映像"
+
+msgid ""
+"Ecryptfs encrypted images are not supported by current version of Rescuezilla.\n"
+"\n"
+"Support for ecryptfs will be improved in a future version.\n"
+"\n"
+"However, as a temporary workaround, it is possible to carefully use the mount command line utility to decrypt the image, and then point Rescuezilla to this ecryptfs mount point and then use Rescuezilla to restore the image as normal."
+msgstr ""
+"目前版本的 Rescuezilla 不支援 eCryptfs 加密映像。\n"
+"\n"
+"未來版本會改善 eCryptfs 的支援。\n"
+"\n"
+"暫時的替代做法：可以小心地用 mount 命令列工具解密映像，再讓 Rescuezilla 指向這個 eCryptfs 掛載點，即可照常用 Rescuezilla 還原映像。"
+
+msgid ""
+"WARNING: Support for restoring images from FOG Project is still EXPERIMENTAL and NOT RECOMMENDED.\n"
+"\n"
+"Windows MBR and GPT disks will restore and boot fine.\n"
+"\n"
+"Linux environments using GRUB will restore fine BUT after booting GRUB they won't boot further. It looks like FOG might be modifying unique UUID identifiers etc.\n"
+"\n"
+"Compatibility with FOG Project images will be improved in a future version."
+msgstr ""
+"警告：還原 FOG Project 映像的功能仍屬「實驗性質」，「不建議使用」。\n"
+"\n"
+"Windows 的 MBR 與 GPT 磁碟可以正常還原並開機。\n"
+"\n"
+"使用 GRUB 的 Linux 環境可以正常還原，但進入 GRUB 後就無法繼續開機，看起來是 FOG 修改了 UUID 等唯一識別碼。\n"
+"\n"
+"未來版本會改善與 FOG Project 映像的相容性。"
+
+msgid "Please select destination drive to mount"
+msgstr "請選取要掛載的目的地磁碟機"
+
+msgid "Warning: Destination drive has a RAID member filesystem. Please make sure you understanding implications of this before continuing."
+msgstr "警告：目的地磁碟機含有 RAID 成員檔案系統。繼續之前，請確認您了解這樣做的影響。"
+
+msgid "Destination device cannot be the same as source image device."
+msgstr "目的地裝置不能與來源映像所在的裝置相同。"
+
+msgid ""
+"Unable to initialize partition restore list:\n"
+"\n"
+"{error}"
+msgstr ""
+"無法初始化分割區還原清單：\n"
+"\n"
+"{error}"
+
+msgid "Please select partitions to restore!"
+msgstr "請選取要還原的分割區！"
+
+msgid "Backup of RAID member drives is not allowed. Choose another drive such as /dev/md0 or /dev/md127."
+msgstr "不允許備份 RAID 成員磁碟機。請改選 /dev/md0 或 /dev/md127 等其他磁碟機。"
+
+msgid ""
+"Clone of drives without a partition table *and* no filesystem is not yet supported by current version of Rescuezilla.\n"
+"\n"
+"Support for this will be added in a future version."
+msgstr ""
+"目前版本的 Rescuezilla 尚不支援複製「沒有分割表*而且*沒有檔案系統」的磁碟機。\n"
+"\n"
+"未來版本會加入這項支援。"
+
+msgid "Destination device cannot be the same as source device."
+msgstr "目的地裝置不能與來源裝置相同。"
+
+msgid ""
+"Unable to initialize partition list:\n"
+"\n"
+"{error}"
+msgstr ""
+"無法初始化分割區清單：\n"
+"\n"
+"{error}"
+
+msgid "Please select partitions to clone!"
+msgstr "請選取要複製的分割區！"
+
+msgid ""
+"FSArchiver images cannot be mounted with Image Explorer with the current version of Rescuezilla. But FSArchiver images CAN be restored with the current version of Rescuezilla.\n"
+"\n"
+"Support for exploring FSArchiver images may be added in a future version."
+msgstr ""
+"目前版本的 Rescuezilla 無法用映像總管掛載 FSArchiver 映像，但「可以」還原 FSArchiver 映像。\n"
+"\n"
+"未來版本可能會加入瀏覽 FSArchiver 映像的支援。"
+
+msgid ""
+"Ecryptfs encrypted images are not supported by current version of Rescuezilla.\n"
+"\n"
+"Support for ecryptfs will be improved in a future version.\n"
+"\n"
+"However, as a temporary workaround, it is possible to carefully use the mount command line utility to decrypt the image, and then point Rescuezilla to this ecryptfs mount point and then use Rescuezilla to access the image as normal."
+msgstr ""
+"目前版本的 Rescuezilla 不支援 eCryptfs 加密映像。\n"
+"\n"
+"未來版本會改善 eCryptfs 的支援。\n"
+"\n"
+"暫時的替代做法：可以小心地用 mount 命令列工具解密映像，再讓 Rescuezilla 指向這個 eCryptfs 掛載點，即可照常用 Rescuezilla 存取映像。"
+
+msgid "Unable to process image {error}"
+msgstr "無法處理映像 {error}"
+
+msgid "Please select drive to mount"
+msgstr "請選取要掛載的磁碟機"
+
+msgid "Build All Missing Indexes…"
+msgstr "建立所有缺少的索引…"
+
+msgid "Read the differential base of every drive (read-only) and create its missing index files (Info-bhash-<partition>.rzbhash)."
+msgstr "讀取每台磁碟機的差異備份基準（唯讀），並建立缺少的索引檔（Info-bhash-<partition>.rzbhash）。"
+
+msgid "Partitions selected: {count}"
+msgstr "已選取分割區：{count}"
+
+msgid "New backup folder (full backup)"
+msgstr "新備份資料夾（完整備份）"
+
+msgid "Create a new backup folder with a Full backup of this drive."
+msgstr "建立新的備份資料夾，存放此磁碟機的完整備份。"
+
+msgid "No existing backup folder of this drive was found in the destination folder."
+msgstr "目的地資料夾中找不到此磁碟機既有的備份資料夾。"
+
+msgid "Save only the changes since {base} into snapshots/ of this folder."
+msgstr "只將 {base} 之後的變更部分存入此資料夾的 snapshots/。"
+
+msgid "Add a new Full point to snapshots/ of this folder (its earlier backups are kept)."
+msgstr "在此資料夾的 snapshots/ 新增完整備份時間點（保留先前的備份）。"
+
+msgid "Continue Building Index…"
+msgstr "繼續建立索引…"
+
+msgid "Build Index…"
+msgstr "建立索引…"
+
+msgid "Read {base} (read-only) and create its missing index files (Info-bhash-<partition>.rzbhash)."
+msgstr "讀取 {base}（唯讀），並建立缺少的索引檔（Info-bhash-<partition>.rzbhash）。"
+
+msgid "Nothing can be saved in this destination folder (see the message above)."
+msgstr "此目的地資料夾無法儲存任何備份（請見上方訊息）。"
+
+msgid "Timeline: new backup folder"
+msgstr "時間軸：新備份資料夾"
+
+msgid "Timeline of {folder}"
+msgstr "{folder} 的時間軸"
+
+msgid "Once the index is built, this backup saves only the changes since the Full backup of {date}."
+msgstr "建立索引後，本次備份只會儲存 {date} 完整備份之後的變更部分。"
+
+msgid "The index of the base backup is missing for: {drives}"
+msgstr "下列磁碟機的基準備份缺少索引：{drives}"
+
+msgid "By default each drive saves only its changes into its newest backup folder (a new backup folder when none matches). Folders are matched to each drive by partition UUID, drive name and model/size."
+msgstr "預設：每台磁碟機只把變更部分存入其最新的備份資料夾（找不到相符者就建立新資料夾）；依分割區 UUID、磁碟機名稱與型號／容量比對。"
+
+msgid "Backup folders of other computers or drives are not listed: {count}."
+msgstr "其他電腦或磁碟機的備份資料夾未列出：{count} 個。"
+
+msgid "Older v2.0-v2.2 differential folders stay restorable from Restore / Verify: {count}."
+msgstr "舊版 v2.0–v2.2 差異備份資料夾仍可透過「還原」／「驗證」使用：{count} 個。"
+
+msgid ""
+"Cannot build the index: the base backup folder is read-only (or not writable):\n"
+"\n"
+"{folders}\n"
+"\n"
+"Nothing was changed. Choose Full or New backup folder, or a base backup on a writable drive."
+msgstr ""
+"無法建立索引：基準備份資料夾為唯讀（或無法寫入）：\n"
+"\n"
+"{folders}\n"
+"\n"
+"未變更任何資料。請選擇「完整」或「新備份資料夾」，或改用位於可寫入磁碟機上的基準備份。"
+
+msgid ""
+"Partitions to index: {parts}\n"
+"Backup data to read: {size}\n"
+"In:\n"
+"{folders}\n"
+"\n"
+"Your backup files are only read, never changed; only small index files (Info-bhash-<partition>.rzbhash) are added. You can cancel at any time: finished partitions keep their index."
+msgstr ""
+"要建立索引的分割區：{parts}\n"
+"需讀取的備份資料：{size}\n"
+"位置：\n"
+"{folders}\n"
+"\n"
+"只會讀取您的備份檔，絕不會修改；只會另外加入小型索引檔（Info-bhash-<partition>.rzbhash）。可以隨時取消：已完成的分割區會保留索引。"
+
+msgid "Build the index of the base backup?"
+msgstr "要建立基準備份的索引嗎？"
+
+msgid "Building the index of the base backup"
+msgstr "正在建立基準備份的索引"
+
+msgid "Index built for: {parts}."
+msgstr "已建立索引：{parts}。"
+
+msgid "Could not be indexed (not Partclone v0002): {parts}."
+msgstr "無法建立索引（不是 Partclone v0002）：{parts}。"
+
+msgid "Index building was cancelled; not finished: {parts}."
+msgstr "已取消建立索引；未完成：{parts}。"
+
+msgid ""
+"{summary}\n"
+"\n"
+"Errors (these partitions are saved as a full copy):\n"
+"{errors}"
+msgstr ""
+"{summary}\n"
+"\n"
+"錯誤（這些分割區會完整儲存）：\n"
+"{errors}"
+
+msgid "New backup folder"
+msgstr "新備份資料夾"
+
+msgid "{dk}: only the changes since this base backup are saved: {base}"
+msgstr "{dk}：只儲存此基準備份之後的變更部分：{base}"
+
+msgid "{drive}: {description}"
+msgstr "{drive}：{description}"
+
+msgid "Saving only the changes requires zstd or gzip compression; every partition is saved as a full copy."
+msgstr "只儲存變更部分需要 zstd 或 gzip 壓縮；每個分割區都會完整儲存。"
+
+msgid "What is saved for each partition (differential drives):"
+msgstr "各分割區的儲存方式（差異備份的磁碟機）："
+
+msgid ""
+"Search network function is disabled and will be re-introduced in the next version.\n"
+"\n"
+"Please enter the network details manually."
+msgstr ""
+"搜尋網路功能已停用，下一版會重新提供。\n"
+"\n"
+"請手動輸入網路資訊。"
+
+msgid "Cannot launch file manager using xdg-open. Please manually navigate to the following path using a file manager: {path}"
+msgstr "無法用 xdg-open 啟動檔案管理員。請自行用檔案管理員前往下列路徑：{path}"
+
+msgid "Swap partitions cannot be mounted."
+msgstr "無法掛載置換分割區。"
+
+msgid "There are no saved image associated with this partition {key}."
+msgstr "分割區 {key} 沒有對應的已儲存映像。"
+
+msgid "Could not extract image compression."
+msgstr "無法取得映像的壓縮格式。"

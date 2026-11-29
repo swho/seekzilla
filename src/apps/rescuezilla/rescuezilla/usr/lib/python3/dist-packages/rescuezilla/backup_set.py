@@ -42,6 +42,9 @@ import datetime
 import json
 import os
 import re
+# User-visible reason / error texts are translated with the "rescuezilla" text
+# domain (gettext.textdomain() is set by rescuezilla.py; identity otherwise).
+from gettext import gettext as _
 
 try:
     import block_hash as _bh
@@ -457,26 +460,30 @@ def check_point_completeness(dir_path: str, entries=None, is_root=False):
         try:
             entries = os.listdir(dir_path)
         except OSError:
-            return False, "Folder cannot be read"
+            return False, _("Folder cannot be read")
     if "ecryptfs.info" in entries:
         return True, ""
     if not is_root and INFO_IMG_ID_FILENAME not in entries:
-        return False, "Backup did not finish (no " + INFO_IMG_ID_FILENAME + ")"
+        return False, _("Backup did not finish (no {filename})").format(
+            filename=INFO_IMG_ID_FILENAME
+        )
     if not is_root and _bh.is_differential_backup_dir_entries(entries):
         try:
             manifest = _df.load_diff_manifest(dir_path)
         except Exception:  # DiffFormatError, OSError, ...
             manifest = None
-            reason = "Differential manifest is unreadable"
+            reason = _("Differential manifest is unreadable")
         else:
-            reason = "Differential manifest is missing"
+            reason = _("Differential manifest is missing")
         if manifest is None:
             return False, reason
         return True, ""
     _disks, parts = _read_disks_and_parts(dir_path, entries)
     missing = [p for p in parts if not partition_has_image(dir_path, entries, p)]
     if missing:
-        return False, "No image for partition(s) " + ", ".join(missing)
+        return False, _("No image for partition(s) {partitions}").format(
+            partitions=", ".join(missing)
+        )
     return True, ""
 
 
@@ -506,7 +513,7 @@ def truncated_image_problem(dir_path: str):
         except (OSError, ValueError):
             continue
         if info["total_compressed"] != actual:
-            return (
+            return _(
                 "Image of partition {p} is damaged or truncated ({a} bytes on disk, "
                 "{e} bytes expected)"
             ).format(p=img.short_part, a=actual, e=info["total_compressed"])
@@ -521,22 +528,24 @@ def _not_indexable_reason(dir_path: str, entries):
         if parsed is not None:
             _part, fs, comp = parsed
             if fs == "dd":
-                label = "partclone.dd images"
+                label = _("partclone.dd images")
             elif comp in _bh.COMPRESSION_SUFFIX_TO_FORMAT:
                 continue
             else:
-                label = comp + " compression"
+                label = _("{compression} compression").format(compression=comp)
         elif re.search(r"\.dd-img\.aa$", name):
-            label = "dd images"
+            label = _("dd images")
         elif re.search(r"\.ntfs-img\.aa$", name):
-            label = "ntfsclone images"
+            label = _("ntfsclone images")
         else:
             continue
         if label not in kinds:
             kinds.append(label)
     if not kinds:
-        return "no Partclone image that can be indexed"
-    return ", ".join(kinds) + " cannot be indexed (zstd / gzip / uncompressed Partclone only)"
+        return _("no Partclone image that can be indexed")
+    return _("{kinds} cannot be indexed (zstd / gzip / uncompressed Partclone only)").format(
+        kinds=", ".join(kinds)
+    )
 
 
 def is_valid_backup_point_dir(dir_path: str, is_root=False):
@@ -684,13 +693,13 @@ def inspect_backup_set(set_dir: str):
             if bpt is not None:
                 if bpt["is_root"]:
                     p["base_label"] = (
-                        "Initial Full ({t})".format(t=bpt["display_time"])
+                        _("Initial Full ({t})").format(t=bpt["display_time"])
                         if bpt["display_time"]
-                        else "Initial Full"
+                        else _("Initial Full")
                     )
                 else:
                     p["base_label"] = (
-                        "{t} Full".format(t=bpt["display_time"])
+                        _("{t} Full").format(t=bpt["display_time"])
                         if bpt["display_time"]
                         else bpt["name"]
                     )
@@ -699,7 +708,7 @@ def inspect_backup_set(set_dir: str):
                 p["base_label"] = p.get("base_suggested_dir_name") or p.get("base_relative_path") or "?"
                 p["base_missing"] = breal is None
         else:
-            p["base_label"] = "Initial Full" if p["is_root"] else "Standalone Full"
+            p["base_label"] = _("Initial Full") if p["is_root"] else _("Standalone Full")
             p["base_missing"] = False
 
     # Newest Full point inside this backup set (used as base for next Differential).
@@ -726,8 +735,8 @@ def inspect_backup_set(set_dir: str):
     not_ready_reason = ""
     if latest_full is None:
         worst = next((p for p in full_points if not p["complete"]), root_info)
-        not_ready_reason = "No complete Full point in this folder ({r})".format(
-            r=worst.get("incomplete_reason") or "incomplete"
+        not_ready_reason = _("No complete Full point in this folder ({r})").format(
+            r=worst.get("incomplete_reason") or _("incomplete")
         )
     # Identity / matching metadata always comes from a real point (root fallback).
     meta_point = latest_full or root_info
@@ -841,23 +850,33 @@ def destination_problem(parent_dir: str):
         if real != path:
             outermost = _outermost_image_folder(real)
             if outermost is not None:
-                via = " (through a symbolic link to " + real + ")"
+                via = real
                 path_for_msg = path
     if outermost is None:
         return None
     suggested = os.path.dirname(outermost)
+    # Whole sentences (not fragments) so that every case translates naturally.
     if via:
-        where = "is inside the backup folder"
         path = path_for_msg
+        template = _(
+            "The destination folder {p} is inside the backup folder {s} (through a "
+            "symbolic link to {via}). A backup saved here would be mixed into that backup "
+            "folder (or be invisible to Restore). Click Browse and choose the folder that "
+            "contains it instead: {sug}"
+        )
     elif outermost == path:
-        where = "is itself the backup folder"
+        template = _(
+            "The destination folder {p} is itself the backup folder {s}. A backup saved "
+            "here would be mixed into that backup folder (or be invisible to Restore). "
+            "Click Browse and choose the folder that contains it instead: {sug}"
+        )
     else:
-        where = "is inside the backup folder"
-    message = (
-        "The destination folder {p} {where} {s}{via}. A backup saved here would be mixed "
-        "into that backup folder (or be invisible to Restore). Click Browse and "
-        "choose the folder that contains it instead: {sug}"
-    ).format(p=path, where=where, s=outermost, via=via, sug=suggested)
+        template = _(
+            "The destination folder {p} is inside the backup folder {s}. A backup saved "
+            "here would be mixed into that backup folder (or be invisible to Restore). "
+            "Click Browse and choose the folder that contains it instead: {sug}"
+        )
+    message = template.format(p=path, s=outermost, via=via, sug=suggested)
     return {"message": message, "set_dir": outermost, "suggested_parent": suggested}
 
 
@@ -1117,7 +1136,7 @@ def discover_per_drive_backup_sets(
             # Why "Differential" cannot be used for this drive ("" = possible,
             # possibly after building the missing .rzbhash index files).
             if drifted:
-                entry["diff_blocker"] = "device name changed"
+                entry["diff_blocker"] = _("device name changed")
             elif not bset["has_complete_full"]:
                 entry["diff_blocker"] = bset["not_ready_reason"]
             elif bset["not_indexable_reason"]:
@@ -1206,9 +1225,9 @@ def _snapshots_dir_error(set_dir: str):
     """Error text when `<set_dir>/snapshots` exists but is a symlink / not a directory."""
     path = os.path.join(set_dir, SNAPSHOTS_DIRNAME)
     if os.path.lexists(path) and (os.path.islink(path) or not os.path.isdir(path)):
-        return (
-            "Refusing to write into " + path + ": it is a symbolic link or not a folder."
-        )
+        return _(
+            "Refusing to write into {path}: it is a symbolic link or not a folder."
+        ).format(path=path)
     return None
 
 
@@ -1221,17 +1240,18 @@ def resolve_diff_base_dir(set_dir: str, base_dir=None):
     """
     info = inspect_backup_set(set_dir)
     if info is None:
-        return None, "Selected folder is not a full backup: " + str(set_dir)
+        return None, _("Selected folder is not a full backup: {path}").format(path=str(set_dir))
     if not info["has_complete_full"]:
-        return None, (
-            "Differential backup into " + str(set_dir) + " is not possible: "
-            + info["not_ready_reason"]
-            + ". Choose Full (new full point in this folder) or New Folder."
-        )
+        return None, _(
+            "Differential backup into {path} is not possible: {reason}. "
+            "Choose Full (new full point in this folder) or New Folder."
+        ).format(path=str(set_dir), reason=info["not_ready_reason"])
     if not base_dir:
         return info["latest_full_dir"], None
     if not os.path.isdir(base_dir):
-        return None, "Differential base folder does not exist: " + str(base_dir)
+        return None, _("Differential base folder does not exist: {path}").format(
+            path=str(base_dir)
+        )
     set_real = os.path.realpath(set_dir)
     base_real = os.path.realpath(base_dir)
     snap_real = os.path.join(set_real, SNAPSHOTS_DIRNAME)
@@ -1240,19 +1260,20 @@ def resolve_diff_base_dir(set_dir: str, base_dir=None):
         and _snapshots_dir_error(set_dir) is None
     )
     if not inside:
-        return None, (
-            "Differential base folder " + str(base_dir)
-            + " is not a Full point of backup folder " + str(set_dir)
-        )
+        return None, _(
+            "Differential base folder {base} is not a Full point of backup folder {path}"
+        ).format(base=str(base_dir), path=str(set_dir))
     try:
         entries = os.listdir(base_dir)
     except OSError as exc:
-        return None, "Cannot read differential base folder " + str(base_dir) + ": " + str(exc)
-    if _bh.is_differential_backup_dir_entries(entries):
-        return None, (
-            "Differential base folder " + str(base_dir)
-            + " is itself a differential backup; choose a Full point."
+        return None, _("Cannot read differential base folder {base}: {error}").format(
+            base=str(base_dir), error=str(exc)
         )
+    if _bh.is_differential_backup_dir_entries(entries):
+        return None, _(
+            "Differential base folder {base} is itself a differential backup; "
+            "choose a Full point."
+        ).format(base=str(base_dir))
     if os.path.realpath(base_dir) != os.path.realpath(info["latest_full_dir"]):
         # Not the scanned candidate: check it the same way (completeness +
         # image size against its seek index).
@@ -1260,15 +1281,20 @@ def resolve_diff_base_dir(set_dir: str, base_dir=None):
             (p for p in info["timeline"] if p["realpath"] == base_real), None
         )
         if point is None or not point["complete"]:
-            return None, (
-                "Differential base folder " + str(base_dir) + " is an incomplete backup ("
-                + str((point or {}).get("incomplete_reason") or "not a recovery point of this folder")
-                + "); choose a complete Full point."
+            return None, _(
+                "Differential base folder {base} is an incomplete backup ({reason}); "
+                "choose a complete Full point."
+            ).format(
+                base=str(base_dir),
+                reason=str(
+                    (point or {}).get("incomplete_reason")
+                    or _("not a recovery point of this folder")
+                ),
             )
         problem = truncated_image_problem(base_dir)
         if problem:
-            return None, (
-                "Differential base folder " + str(base_dir) + " cannot be used: " + problem
+            return None, _("Differential base folder {base} cannot be used: {problem}").format(
+                base=str(base_dir), problem=problem
             )
     return base_dir, None
 
@@ -1276,20 +1302,19 @@ def resolve_diff_base_dir(set_dir: str, base_dir=None):
 def backup_set_dir_error(set_dir: str):
     """Error text unless `set_dir` is a real backup-set ROOT (never a snapshot / inside one)."""
     if not set_dir or not os.path.isdir(set_dir):
-        return "Selected backup folder does not exist: " + str(set_dir)
+        return _("Selected backup folder does not exist: {path}").format(path=str(set_dir))
     path = os.path.normpath(os.path.abspath(set_dir))
     parent_problem = destination_problem(os.path.dirname(path))
     if parent_problem is None:
         # `set_dir` may itself be a symbolic link to a point inside a set.
         parent_problem = destination_problem(os.path.dirname(os.path.realpath(path)))
     if parent_problem is not None:
-        return (
-            "Selected backup folder " + path + " is inside the backup folder "
-            + parent_problem["set_dir"]
-            + " (a recovery point, not a backup-set folder)."
-        )
+        return _(
+            "Selected backup folder {path} is inside the backup folder {set_dir} "
+            "(a recovery point, not a backup-set folder)."
+        ).format(path=path, set_dir=parent_problem["set_dir"])
     if inspect_backup_set(path) is None:
-        return "Selected folder is not a full backup folder: " + path
+        return _("Selected folder is not a full backup folder: {path}").format(path=path)
     return None
 
 
@@ -1334,7 +1359,7 @@ def plan_backup_destinations(
         or "\x00" in raw_name
         or os.path.basename(raw_name) != raw_name
     ):
-        return None, "Please enter a valid folder / snapshot name (no slashes or '..')."
+        return None, _("Please enter a valid folder / snapshot name (no slashes or '..').")
 
     dest_dirs = collections.OrderedDict()
     diff_bases = collections.OrderedDict()
@@ -1364,7 +1389,7 @@ def plan_backup_destinations(
 
         if action == "new_full":
             if not parent_dir:
-                return None, "Please select a destination folder first."
+                return None, _("Please select a destination folder first.")
             if len(keys) > 1:
                 # Same rule as v2.2 compute_backup_dest_dirs(): a backup of two
                 # or more drives names EVERY new folder `<name>-<drive>`, even
@@ -1415,7 +1440,7 @@ def plan_backup_destinations(
             dest_dirs[dk] = os.path.join(set_dir, SNAPSHOTS_DIRNAME, snap_name)
             diff_bases[dk] = base_dir
         else:
-            return None, "Unknown backup action: " + str(action)
+            return None, _("Unknown backup action: {action}").format(action=str(action))
 
     # Check for duplicate target paths across drives.
     seen_norm = {}
@@ -1425,7 +1450,7 @@ def plan_backup_destinations(
         if nd in seen_norm:
             return (
                 None,
-                "Two drives ({a} and {b}) cannot write to the same destination folder: {path}".format(
+                _("Two drives ({a} and {b}) cannot write to the same destination folder: {path}").format(
                     a=seen_norm[nd], b=dk, path=d
                 ),
             )

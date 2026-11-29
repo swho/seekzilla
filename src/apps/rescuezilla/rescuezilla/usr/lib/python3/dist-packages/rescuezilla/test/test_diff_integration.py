@@ -877,7 +877,7 @@ def load_handler_function(name):
     with open(path, encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
     fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
-    ns = {}
+    ns = {"_": lambda s: s}  # identity gettext: user-visible strings are wrapped in _()
     exec(compile(ast.Module(body=[fn], type_ignores=[]), path, "exec"), ns)
     return ns[name]
 
@@ -1070,7 +1070,7 @@ class NeedsBhashDiscoveryTest(unittest.TestCase):
         self.assertTrue(by_dir[ready]["ready"])
         self.assertFalse(by_dir[ready]["needs_bhash"])
         self.assertTrue(by_dir[ready]["fully_indexed"])
-        self.assertEqual(by_dir[legacy]["label"], "2026-11-20-0900-img-rescuezilla  [Needs .rzbhash index]")
+        self.assertEqual(by_dir[legacy]["label"], "2026-11-20-0900-img-rescuezilla  [Index not built]")
         self.assertFalse(by_dir[legacy]["has_any_bhash"])
         self.assertEqual(by_dir[legacy]["missing_bhash_count"], 2)
         self.assertEqual(by_dir[legacy]["missing_bhash_bytes"], 2 * 1234)
@@ -1100,7 +1100,7 @@ class NeedsBhashDiscoveryTest(unittest.TestCase):
             [c["label"] for c in found],
             [
                 "2026-11-01-0800-img-seekzilla  (2/2 drives · Ready)",
-                "2026-11-25-0800-img-rescuezilla  (2/2 drives · Needs .rzbhash index)",
+                "2026-11-25-0800-img-rescuezilla  (2/2 drives · Index not built)",
             ],
         )
         self.assertEqual(found[0]["base_dirs_by_drive"], {keys[0]: r0, keys[1]: r1})
@@ -1239,7 +1239,8 @@ class NeedsBhashDiscoveryTest(unittest.TestCase):
 class DifferentialPartitionPreviewTest(unittest.TestCase):
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()
-        self.preview = load_handler_function("build_differential_partition_preview")
+        # Needs the module-level wording helpers (partition_outcome_text, ...).
+        self.preview = load_handler_class({})[1]["build_differential_partition_preview"]
 
     def tearDown(self):
         self._td.cleanup()
@@ -1259,7 +1260,7 @@ class DifferentialPartitionPreviewTest(unittest.TestCase):
 
     def _modes(self, result, dk):
         drive = next(d for d in result["drives"] if d["drive"] == dk)
-        return {p["short_part"]: (p["mode"], p["reason"]) for p in drive["partitions"]}
+        return {p["short_part"]: (p["mode"], p["outcome"], p["reason"]) for p in drive["partitions"]}
 
     def test_base_has_3_user_selects_4(self):
         base = self._base("b", ["sda1", "sda2", "sda3"], ["sda1", "sda2", "sda3"])
@@ -1267,11 +1268,14 @@ class DifferentialPartitionPreviewTest(unittest.TestCase):
                            {"base_dirs_by_drive": {"/dev/sda": base}})
         self.assertEqual((res["diff_count"], res["full_count"], res["pending_bhash_count"]), (3, 1, 0))
         modes = self._modes(res, "/dev/sda")
-        self.assertEqual(modes["sda4"][0], "full")
-        self.assertIn("not in base", modes["sda4"][1])
+        self.assertEqual(modes["sda4"][:2], ("full", "full_not_in_base"))
+        self.assertEqual(modes["sda4"][2], "full copy: not in the base backup")
+        for p in ("sda1", "sda2", "sda3"):
+            self.assertEqual(modes[p][:2], ("diff", "changes"))
         self.assertEqual(res["omitted_base_parts"], {"/dev/sda": []})
-        self.assertIn("sda4", res["summary_text"])
-        self.assertIn("3 differential", res["summary_text"])
+        self.assertIn("sda4 (ntfs): full copy: not in the base backup", res["summary_text"])
+        self.assertIn("sda1 (ntfs): only the changes are saved", res["summary_text"])
+        self.assertNotIn("DIFF", res["summary_text"])
 
     def test_base_has_4_user_selects_3(self):
         base = self._base("b", ["sda1", "sda2", "sda3", "sda4"], ["sda1", "sda2", "sda3", "sda4"])
@@ -1279,8 +1283,9 @@ class DifferentialPartitionPreviewTest(unittest.TestCase):
                            {"base_dirs_by_drive": {"/dev/sda": base}})
         self.assertEqual((res["diff_count"], res["full_count"]), (3, 0))
         self.assertEqual(res["omitted_base_parts"], {"/dev/sda": ["sda4"]})
-        self.assertIn("not selected", res["summary_text"])
-        self.assertIn("sda4", res["summary_text"])
+        self.assertIn("All 3 partitions: only the changes are saved.", res["summary_text"])
+        self.assertIn("In the base backup but not selected (not saved this time): sda4",
+                      res["summary_text"])
 
     def test_dd_partition_is_full(self):
         base = self._base("b", ["sda1", "sda2"], ["sda1", "sda2"])
@@ -1288,9 +1293,9 @@ class DifferentialPartitionPreviewTest(unittest.TestCase):
         parts["/dev/sda2"] = {"filesystem": ""}  # no partclone filesystem -> partclone.dd
         res = self.preview(["/dev/sda"], {"/dev/sda": parts}, {"base_dirs_by_drive": {"/dev/sda": base}})
         modes = self._modes(res, "/dev/sda")
-        self.assertEqual(modes["sda1"][0], "diff")
-        self.assertEqual(modes["sda2"][0], "full")
-        self.assertIn("partclone.dd", modes["sda2"][1])
+        self.assertEqual(modes["sda1"][:2], ("diff", "changes"))
+        self.assertEqual(modes["sda2"][:2], ("full", "full_not_indexable"))
+        self.assertEqual(modes["sda2"][2], "full copy: this backup format cannot be indexed")
 
     def test_filesystem_changed_and_drifted_drive_preview_as_full(self):
         base = self._base("b", ["sda1", "sda2"], ["sda1", "sda2"], fs="ext4")
@@ -1299,9 +1304,9 @@ class DifferentialPartitionPreviewTest(unittest.TestCase):
         )
         res = self.preview(["/dev/sda"], {"/dev/sda": parts}, {"base_dirs_by_drive": {"/dev/sda": base}})
         modes = self._modes(res, "/dev/sda")
-        self.assertEqual(modes["sda1"][0], "diff")
-        self.assertEqual(modes["sda2"][0], "full")
-        self.assertIn("filesystem changed", modes["sda2"][1])
+        self.assertEqual(modes["sda1"][:2], ("diff", "changes"))
+        self.assertEqual(modes["sda2"][:2], ("full", "full_fs_changed"))
+        self.assertIn("file system changed", modes["sda2"][2])
         # Drifted drive must preview every partition as full, never diff/pending
         drifted_res = self.preview(
             ["/dev/sda"],
@@ -1310,15 +1315,19 @@ class DifferentialPartitionPreviewTest(unittest.TestCase):
         )
         self.assertEqual((drifted_res["diff_count"], drifted_res["full_count"], drifted_res["pending_bhash_count"]), (0, 2, 0))
         dmodes = self._modes(drifted_res, "/dev/sda")
-        self.assertIn("drive name changed", dmodes["sda1"][1])
+        self.assertEqual(dmodes["sda1"][:2], ("full", "full_drive_renamed"))
+        self.assertIn("drive name changed", dmodes["sda1"][2])
+        self.assertIn("The drive name changed (base: sdb, now: sda)", drifted_res["summary_text"])
 
     def test_unindexed_base_is_pending_bhash(self):
         base = self._base("b", ["sda1", "sda2"], [])
         res = self.preview(["/dev/sda"], {"/dev/sda": self._parts("sda1", "sda2")},
                            {"base_dirs_by_drive": {"/dev/sda": base}})
         self.assertEqual(res["pending_bhash_count"], 2)
-        self.assertEqual(self._modes(res, "/dev/sda")["sda1"][0], "pending_bhash")
-        self.assertIn("Build Base Index", res["summary_text"])
+        self.assertEqual(self._modes(res, "/dev/sda")["sda1"][:2], ("pending_bhash", "full_no_index"))
+        self.assertIn("All 2 partitions: full copy: the base has no index for it yet.",
+                      res["summary_text"])
+        self.assertIn("build the index first", res["summary_text"])
 
     def test_multi_drive_with_one_drive_missing(self):
         base = self._base("b-nvme0n1", ["nvme0n1p1"], ["nvme0n1p1"])
@@ -1328,10 +1337,10 @@ class DifferentialPartitionPreviewTest(unittest.TestCase):
             {keys[0]: self._parts("nvme0n1p1"), keys[1]: self._parts("nvme1n1p1")},
             {"base_dirs_by_drive": {keys[0]: base}, "missing_drives": [keys[1]]},
         )
-        self.assertEqual(self._modes(res, keys[0])["nvme0n1p1"][0], "diff")
-        mode, reason = self._modes(res, keys[1])["nvme1n1p1"]
-        self.assertEqual(mode, "full")
-        self.assertIn("no compatible base", reason)
+        self.assertEqual(self._modes(res, keys[0])["nvme0n1p1"][:2], ("diff", "changes"))
+        mode, outcome, reason = self._modes(res, keys[1])["nvme1n1p1"]
+        self.assertEqual((mode, outcome), ("full", "full_no_base"))
+        self.assertIn("no base backup", reason)
         self.assertEqual((res["diff_count"], res["full_count"]), (1, 1))
 
     def test_no_candidate_means_all_full(self):
@@ -1545,12 +1554,12 @@ def _make_fake_gtk():
         Frame=_FakeWidget, Box=_FakeWidget, Label=_FakeWidget, Button=_FakeWidget,
         Viewport=_FakeWidget, ScrolledWindow=_FakeWidget, ProgressBar=_FakeWidget,
         Dialog=_FakeWidget, ComboBoxText=_FakeCombo, RadioButton=_FakeRadio,
-        MessageDialog=_FakeMessageDialog,
+        MessageDialog=_FakeMessageDialog, EventBox=_FakeWidget,
         Orientation=enum(VERTICAL="V", HORIZONTAL="H"),
         PolicyType=enum(AUTOMATIC="auto", NEVER="never"),
         ShadowType=enum(IN="in", NONE="none"),
-        MessageType=enum(QUESTION="q"),
-        ButtonsType=enum(OK_CANCEL="okc"),
+        MessageType=enum(QUESTION="q", INFO="i"),
+        ButtonsType=enum(OK_CANCEL="okc", OK="ok"),
         ResponseType=enum(OK=-5, CANCEL=-6),
         STOCK_CANCEL="gtk-cancel",
     )
@@ -1875,16 +1884,37 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         ])
         self.assertEqual(self._active(sda), [("existing_diff", older)])  # newest ACTIVITY wins
         self.assertEqual(self._active(h.bset_cards["/dev/sdb"]), [("existing_diff", sdb_set)])
-        self.assertTrue(sda["tag_labels"][older].get_text().startswith("[Latest · 3 points · 2/2 parts · Ready"))
-        self.assertNotIn("Latest", sda["tag_labels"][newer_root].get_text())
-        self.assertIn("2026-11-28 21:00 Diff → 2026-11-25 18:30 Diff → 2026-10-01 09:00 Initial Full",
-                      sda["timeline_labels"][older].text)
+        self.assertEqual(sda["tag_texts"][older], ["Latest", "Recovery points: 3", "Index: complete"])
+        self.assertNotIn("Latest", sda["tag_texts"][newer_root])
+        self.assertEqual(sda["tag_texts"][newer_root], ["Recovery points: 1", "Index: complete"])
+        # Timeline of the selected option: oldest -> newest, base marked, then this backup.
+        blocks = sda["timeline_model"]["blocks"]
+        self.assertEqual([(b["kind"], b["type_text"], b["is_base"]) for b in blocks], [
+            ("point", "Full (initial)", True),
+            ("point", "Differential", False),
+            ("point", "Differential", False),
+            ("this", "Differential", False),
+        ])
+        self.assertTrue(blocks[0]["time_text"].endswith("10-01 09:00"))
+        self.assertTrue(blocks[2]["time_text"].endswith("11-28 21:00"))
+        self.assertIn("only the changes since the Full backup of 2026-10-01 09:00",
+                      sda["plan_label"].text)
+        # The selected folder has the timeline, the other one a one-line summary.
+        self.assertFalse(sda["summary_labels"][older].visible)
+        self.assertTrue(sda["summary_labels"][newer_root].visible)
+        self.assertIn("Newest backup: 2026-11-26 09:00 (Full (initial))",
+                      sda["summary_labels"][newer_root].text)
         # sdb: newest Full point is the snapshot full -> differential base
         self.assertEqual(h.bset_choices["/dev/sdb"]["base_dir"],
                          os.path.join(sdb_set, "snapshots", "2026-11-27-0800-full"))
-        self.assertIn("Base: snapshots/2026-11-27-0800-full", h.bset_cards["/dev/sdb"]["plan_label"].text)
-        self.assertIn("2 DIFF", sda["plan_label"].text)
-        self.assertIn("filtered out 1 backup folder(s)", h.bset_footer_label.text)
+        sdb_base = [b for b in h.bset_cards["/dev/sdb"]["timeline_model"]["blocks"] if b["is_base"]]
+        self.assertEqual([b["point"]["path"] for b in sdb_base],
+                         [os.path.join(sdb_set, "snapshots", "2026-11-27-0800-full")])
+        self.assertIn("since the Full backup of 2026-11-27 08:00",
+                      h.bset_cards["/dev/sdb"]["plan_label"].text)
+        self.assertIn("All 2 partitions: only the changes are saved.", sda["plan_label"].text)
+        self.assertIn("Saved to: 2026-10-01-0900-img-seekzilla/snapshots/", sda["plan_label"].text)
+        self.assertIn("other computers or drives are not listed: 1.", h.bset_footer_label.text)
         self.assertFalse(h.bset_batch_box.visible)  # every chosen base is Ready
         for card in h.bset_cards.values():
             self.assertFalse(any(b.visible for b in card["build_buttons"].values()))
@@ -1903,7 +1933,9 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         card = h.bset_cards["/dev/sda"]
         self.assertEqual(list(card["radios"]), [("new_full", None)])
         self.assertEqual(self._active(card), [("new_full", None)])
-        self.assertIn("new folder in " + self.parent, card["plan_label"].text)
+        self.assertIn("Saved to: a new folder in " + self.parent, card["plan_label"].text)
+        self.assertEqual([(b["kind"], b["type_text"]) for b in card["timeline_model"]["blocks"]],
+                         [("this", "Full, new folder")])
         self.assertEqual(h.get_differential_backup_selection(), (None, None))
         h.next_tab(None)
         self.assertEqual(self.errors, [])
@@ -1916,23 +1948,30 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         h._on_image_folder_scan_complete()
         card = h.bset_cards["/dev/sda"]
         self.assertEqual(self._active(card), [("existing_diff", self.base)])
-        self.assertIn("Needs .rzbhash", card["tag_labels"][self.base].get_text())
+        self.assertIn("Index: not built", card["tag_texts"][self.base])
         self.assertTrue(card["build_buttons"][self.base].visible)
+        self.assertEqual(card["build_buttons"][self.base].text, "Build Index…")
         self.assertTrue(h.bset_batch_box.visible)
         self.assertIn("/dev/sda", h.bset_batch_label.text)
-        self.assertIn("waiting for .rzbhash", card["plan_label"].text)
+        self.assertIn("the index of the base must be built first", card["plan_label"].text)
+        self.assertIn("sda1 (ntfs): full copy: the base has no index for it yet",
+                      card["plan_label"].text)
+        self.assertIn("sda2 (ext4): full copy: not in the base backup", card["plan_label"].text)
+        self.assertNotIn(".rzbhash", card["plan_label"].text)
+        self.assertNotIn(".rzbhash", card["build_buttons"][self.base].text)
         # Next is blocked with an actionable, drive-specific message
         h.next_tab(None)
         self.assertEqual(h.current_page, self.ns["Page"].BACKUP_DESTINATION_FOLDER)
         self.assertEqual(len(self.errors), 1)
         self.assertIn("/dev/sda", self.errors[0])
-        self.assertIn("Build Index (.rzbhash)", self.errors[0])
-        self.assertIn("Info-bhash-*.rzbhash", self.errors[0])
+        self.assertIn("Build Index…", self.errors[0])
+        self.assertIn("the index of its base", self.errors[0])
         # Inline build (confirm -> background worker -> idle updates)
         before = snapshot_tree(self.base)
         state = self._run_build(
             h, lambda: card["build_buttons"][self.base].emit("clicked"))
-        self.assertIn("read-only", _FakeMessageDialog.instances[0].secondary)
+        self.assertIn("only read, never changed", _FakeMessageDialog.instances[0].secondary)
+        self.assertIn("Partitions to index: sda1", _FakeMessageDialog.instances[0].secondary)
         self.assertEqual(state["built"], [self.PART])
         self.assertEqual(state["errors"], [])
         after = snapshot_tree(self.base)
@@ -1945,11 +1984,12 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         # Cards were rebuilt: same choice, now Ready, batch row gone, plan updated
         card = h.bset_cards["/dev/sda"]
         self.assertEqual(self._active(card), [("existing_diff", self.base)])
-        self.assertIn("Ready", card["tag_labels"][self.base].get_text())
+        self.assertIn("Index: complete", card["tag_texts"][self.base])
         self.assertFalse(card["build_buttons"][self.base].visible)
         self.assertFalse(h.bset_batch_box.visible)
-        self.assertIn("1 DIFF", card["plan_label"].text)
-        self.assertIn("Built 1 .rzbhash index file(s).", h.bset_status_label.text)
+        self.assertIn("sda1 (ntfs): only the changes are saved", card["plan_label"].text)
+        self.assertNotIn("must be built first", card["plan_label"].text)
+        self.assertIn("Index built for: sda1.", h.bset_status_label.text)
         # Next proceeds: Step 5 proposes the snapshot name for a differential point
         h.next_tab(None)
         self.assertEqual(len(self.errors), 1)
@@ -1957,7 +1997,7 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         name = objects["backup_name"].get_text()
         self.assertRegex(name, r"^\d{4}-\d{2}-\d{2}-\d{4}-diff$")
         self.assertEqual(dict(h.diff_selection["base_dirs_by_drive"]), {"/dev/sda": self.base})
-        self.assertIn("/dev/sda [Diff] → " + os.path.join(self.base, "snapshots", name),
+        self.assertIn("/dev/sda [Differential] → " + os.path.join(self.base, "snapshots", name),
                       h.backup_step5_preview_label.text)
         # Step 5 Next: destination inside <set>/snapshots/
         h.next_tab(None)
@@ -1993,9 +2033,16 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         self.assertTrue(state["cancelled"])
         self.assertEqual(state["built"], [])
         self.assertEqual(sorted(os.listdir(self.base)), before)
-        self.assertIn("Needs .rzbhash", h.bset_cards["/dev/sda"]["tag_labels"][self.base].get_text())
+        self.assertIn("Index: not built", h.bset_cards["/dev/sda"]["tag_texts"][self.base])
+        # A short note says what was kept, what was not, and how to continue.
+        note = h._bhash_cancel_dialog
+        self.assertEqual(note.kwargs["text"], "Index building was cancelled")
+        self.assertIn("Finished (index kept): none", note.secondary)
+        self.assertIn("Not finished: sda1", note.secondary)
+        self.assertIn("Continue Building Index…", note.secondary)
+        self.assertTrue(note.visible)
         h.next_tab(None)
-        self.assertIn("Build Index (.rzbhash)", self.errors[-1])
+        self.assertIn("Build Index…", self.errors[-1])
 
     def test_read_only_base_folder_is_refused(self):
         h, _objects = self._handler()
@@ -2012,7 +2059,11 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         card["radios"][("existing_full", self.base)].set_active(True)
         self.assertEqual(h.bset_choices["/dev/sda"], {"action": "existing_full", "set_dir": self.base})
         self.assertFalse(h.bset_batch_box.visible)  # no differential target needs an index
-        self.assertIn("/snapshots/<Step 5 name>-full", card["plan_label"].text)
+        self.assertIn("Saved to: 2026-11-20-0900-img-rescuezilla/snapshots/", card["plan_label"].text)
+        self.assertIn("full copy (new Full point)", card["plan_label"].text)
+        self.assertIn("This backup is a new Full point", card["plan_label"].text)
+        self.assertEqual(card["timeline_model"]["blocks"][-1]["type_text"], "Full")
+        self.assertFalse(any(b["is_base"] for b in card["timeline_model"]["blocks"]))
         h.next_tab(None)
         self.assertEqual(self.errors, [])
         self.assertIsNone(h.diff_selection)
@@ -2022,14 +2073,15 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         h, _objects = self._handler()
         h._on_image_folder_scan_complete()
         h.bset_cards["/dev/sda"]["radios"][("new_full", None)].set_active(True)
-        self.assertIn("2 partition(s) FULL", h.bset_cards["/dev/sda"]["plan_label"].text)
+        self.assertIn("All 2 partitions: full copy (new folder).",
+                      h.bset_cards["/dev/sda"]["plan_label"].text)
         h.partitions_to_backup_by_drive["/dev/sda"] = collections.OrderedDict(
             [("/dev/sda1", {"filesystem": "ntfs"})]
         )
         h._on_image_folder_scan_complete()  # re-scan after returning to Step 4
         card = h.bset_cards["/dev/sda"]
         self.assertEqual(self._active(card), [("new_full", None)])
-        self.assertIn("1 partition(s) FULL", card["plan_label"].text)
+        self.assertIn("sda1 (ntfs): full copy (new folder)", card["plan_label"].text)
 
     def test_drifted_folder_is_not_default_and_blocks_differential(self):
         h, _objects = self._handler()
@@ -2047,10 +2099,12 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         card = h.bset_cards["/dev/sda"]
         self.assertIn(("existing_diff", self.base), card["radios"])
         self.assertEqual(self._active(card), [("new_full", None)])  # never a drifted default
-        self.assertIn("Device drifted", card["tag_labels"][self.base].get_text())
+        self.assertIn("Full only: drive name changed", card["tag_texts"][self.base])
         self.assertFalse(card["build_buttons"][self.base].visible)
         card["radios"][("existing_diff", self.base)].set_active(True)
-        self.assertIn("device name changed (sdb -> sda)", card["plan_label"].text)
+        self.assertIn("another device name (sdb, now sda)", card["plan_label"].text)
+        self.assertTrue(card["timeline_model"]["blocked"])
+        self.assertFalse(any(b["is_base"] for b in card["timeline_model"]["blocks"]))
         h.next_tab(None)
         self.assertEqual(h.current_page, self.ns["Page"].BACKUP_DESTINATION_FOLDER)
         self.assertIn("different device name (sdb -> sda)", self.errors[-1])
@@ -2115,11 +2169,11 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         self.assertIsNone(err)
         self.assertEqual(plan, expected)
         preview = h.backup_step5_preview_label.text
-        self.assertIn("/dev/sda [Diff] → " + os.path.join(self.base, "snapshots", name + "-diff"), preview)
+        self.assertIn("/dev/sda [Differential] → " + os.path.join(self.base, "snapshots", name + "-diff"), preview)
         self.assertIn("/dev/sdb [Full] → " + os.path.join(other_set, "snapshots", name + "-full"), preview)
-        self.assertIn("/dev/sdc [New Folder] → " + os.path.join(self.parent, name + "-img-seekzilla"),
+        self.assertIn("/dev/sdc [New backup folder] → " + os.path.join(self.parent, name + "-img-seekzilla"),
                       preview)
-        self.assertIn("/dev/sda: differential base = " + self.base, preview)
+        self.assertIn("/dev/sda: only the changes since this base backup are saved: " + self.base, preview)
         # Live preview: typing an invalid name shows the plan error
         objects["backup_name"].set_text("../evil")
         h._update_backup_step5_preview()
@@ -2172,14 +2226,15 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         h._on_image_folder_scan_complete()
         self._to_step6(h)
         text = self._confirm_text(h, objects)
-        self.assertIn("/dev/sda: Differential point in existing folder 2026-11-20-0900-img-rescuezilla "
-                      "(Base: Initial Full (2026-11-20 09:00))", text)
-        self.assertIn("/dev/sdb: New backup-set folder (Full backup) · Seekable Index + 1 MiB Block-Hash",
+        self.assertIn("/dev/sda: Differential backup into the existing folder 2026-11-20-0900-img-rescuezilla: "
+                      "only the changes since the Full backup of 2026-11-20 09:00 (folder root) are saved.", text)
+        self.assertIn("/dev/sdb: New backup folder with a Full backup (with seekable index and block-hash index).",
                       text)
         self.assertIn(h.dest_dirs_by_drive["/dev/sda"], text)
         self.assertIn(h.dest_dirs_by_drive["/dev/sdb"], text)
-        self.assertIn("sda1  ntfs  DIFF", text)
-        self.assertNotIn("sdb  ← no compatible base", text)  # plan lists differential drives only
+        self.assertIn("sda1 (ntfs): only the changes are saved", text)
+        self.assertNotIn("DIFF", text)
+        self.assertNotIn("sdb: no base backup", text)  # plan lists differential drives only
         text = self._confirm_text(h, objects, fmt="bzip2")
         self.assertIn("requires zstd or gzip", text)
 
@@ -2189,7 +2244,7 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         h.bset_cards["/dev/sda"]["radios"][("existing_full", self.base)].set_active(True)
         self._to_step6(h)
         text = self._confirm_text(h, objects)
-        self.assertIn("Backup Mode:</b> New Full point in existing folder 2026-11-20-0900-img-rescuezilla",
+        self.assertIn("Backup Mode:</b> New Full point in the existing folder 2026-11-20-0900-img-rescuezilla",
                       text)
         self.assertIn(os.path.join(self.base, "snapshots", ""), text)
 
@@ -2266,15 +2321,21 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         h, objects = self._handler()
         h._on_image_folder_scan_complete()
         card = h.bset_cards["/dev/sda"]
-        self.assertIn("2026-11-27 08:00 Full (incomplete)", card["timeline_labels"][good].text)
-        self.assertIn("1 incomplete", card["tag_labels"][good].get_text())
-        self.assertIn("Ready", card["tag_labels"][good].get_text())
+        blocks = card["timeline_model"]["blocks"]
+        self.assertEqual([(b["type_text"], b["complete"], b["is_base"]) for b in blocks], [
+            ("Full (initial)", True, True),
+            ("Full (incomplete)", False, False),
+            ("Differential", True, False),
+        ])
+        self.assertTrue(blocks[1]["time_text"].endswith("11-27 08:00"))
+        self.assertIn("Interrupted backups: 1", card["tag_texts"][good])
+        self.assertIn("Index: complete", card["tag_texts"][good])
         # the base is the complete root, not the interrupted snapshot
         self.assertEqual(self._active(card), [("existing_diff", good)])
         self.assertEqual(h.bset_choices["/dev/sda"]["base_dir"], good)
-        tag = card["tag_labels"][broken].get_text()
-        self.assertIn("No complete Full · Full only", tag)
-        self.assertIn("1 incomplete", tag)
+        tag = card["tag_texts"][broken]
+        self.assertIn("Full only: no complete Full backup", tag)
+        self.assertIn("Interrupted backups: 1", tag)
         # Differential can never be chosen for it (like "Not indexable") ...
         self.assertFalse(card["radios"][("existing_diff", broken)].get_sensitive())
         self.assertTrue(card["radios"][("existing_full", broken)].get_sensitive())
@@ -2289,7 +2350,7 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         h.bset_choices["/dev/sda"] = {"action": "existing_diff", "set_dir": broken,
                                       "base_dir": None}
         h._update_backup_set_widgets()
-        self.assertIn("Differential is not possible", card["plan_label"].text)
+        self.assertIn("Only the changes cannot be saved into this folder", card["plan_label"].text)
         h.next_tab(None)
         self.assertEqual(h.current_page, self.ns["Page"].BACKUP_DESTINATION_FOLDER)
         self.assertIn("No complete Full point", self.errors[-1])
@@ -2319,7 +2380,7 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
             self.assertIn(self.parent, h.bset_dest_problem_label.text)
             self.assertIn("choose the folder that contains it", h.bset_dest_problem_label.text)
             self.assertEqual(self._active(h.bset_cards["/dev/sdb"]), [("new_full", None)])
-            self.assertIn("nothing can be saved in this destination folder",
+            self.assertIn("Nothing can be saved in this destination folder",
                           h.bset_cards["/dev/sdb"]["plan_label"].text)
             h.next_tab(None)
             self.assertEqual(h.current_page, self.ns["Page"].BACKUP_DESTINATION_FOLDER)
@@ -2353,7 +2414,7 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         h._on_image_folder_scan_complete()
         card = h.bset_cards["/dev/sda"]
         self.assertEqual(self._active(card), [("new_full", None)])  # not the default
-        self.assertIn("Not indexable · Full only", card["tag_labels"][p].get_text())
+        self.assertIn("Full only: cannot be indexed", card["tag_texts"][p])
         self.assertFalse(card["build_buttons"][p].visible)
         self.assertFalse(h.bset_batch_box.visible)
         self.assertFalse(card["radios"][("existing_diff", p)].get_sensitive())
@@ -2411,14 +2472,17 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
                                    parts_by_drive=self._one_part())
         h._on_image_folder_scan_complete()
         card = h.bset_cards["/dev/sda"]
-        self.assertIn("Base: snapshots/2026-11-27-0800-full", card["plan_label"].text)
+        self.assertIn("since the Full backup of 2026-11-27 08:00", card["plan_label"].text)
+        self.assertEqual([b["point"]["path"] for b in card["timeline_model"]["blocks"] if b["is_base"]],
+                         [expected])
         h.next_tab(None)
-        self.assertIn("differential base = " + expected, h.backup_step5_preview_label.text)
+        self.assertIn("only the changes since this base backup are saved: " + expected,
+                      h.backup_step5_preview_label.text)
         h.next_tab(None)
         self.assertEqual(h.current_page, self.ns["Page"].BACKUP_COMPRESSION_CUSTOMIZATION)
         text = self._confirm_text(h, objects)
-        self.assertIn("(Base: snapshots/2026-11-27-0800-full (2026-11-27 08:00))", text)
-        self.assertNotIn("Initial Full", text)
+        self.assertIn("the Full backup of 2026-11-27 08:00 (snapshots/2026-11-27-0800-full)", text)
+        self.assertNotIn("(folder root)", text)
         calls = self._engine_calls(h, objects)
         self.assertEqual(calls[0][0], "single")
         self.assertEqual(calls[0][2]["diff_base_dir"], expected)
@@ -2475,29 +2539,28 @@ class BackupSetCardHelpersTest(unittest.TestCase):
     def setUp(self):
         _cls, self.ns = load_handler_class({})
 
-    def test_status_tag(self):
-        tag = self.ns["backup_set_status_tag"]
-        entry = {"snapshot_count": 3, "selected_part_count": 4, "overlap_count": 3,
-                 "has_any_bhash": True, "needs_bhash": False}
-        self.assertEqual(tag(entry, is_latest=True), "[Latest · 3 points · 3/4 parts · Ready]")
-        self.assertEqual(tag(dict(entry, has_any_bhash=False, needs_bhash=True)),
-                         "[3 points · 3/4 parts · Needs .rzbhash]")
-        self.assertEqual(tag(dict(entry, needs_bhash=True, missing_bhash_count=1)),
-                         "[3 points · 3/4 parts · Needs .rzbhash (1 part)]")
-        self.assertEqual(tag(dict(entry, drifted=True, snapshot_count=1)),
-                         "[1 point · 3/4 parts · Device drifted]")
-
-    def test_timeline_keeps_newest_four(self):
-        text = self.ns["backup_set_timeline_text"]
-        points = [{"display_time": "2026-11-%02d 10:00" % d, "kind": "diff", "is_root": False}
-                  for d in (28, 25, 22, 19, 16)]
-        points.append({"display_time": "2026-11-01 10:00", "kind": "full", "is_root": True})
-        out = text({"timeline": points, "legacy_sibling_diffs": [{}]})
-        self.assertTrue(out.startswith("↳ Timeline: 2026-11-28 10:00 Diff → 2026-11-25 10:00 Diff"))
-        self.assertIn("2026-11-19 10:00 Diff → +2 older", out)
-        self.assertNotIn("Initial Full", out)
-        self.assertIn("1 older flat diff folder(s)", out)
-        self.assertIn("2026-11-01 10:00 Initial Full", text({"timeline": points}, max_points=10))
+    def test_status_tags_are_plain_and_independent(self):
+        tags = self.ns["backup_set_status_tags"]
+        entry = {"snapshot_count": 3, "bhash_parts": ["sda1", "sda2"], "missing_images": [],
+                 "has_any_bhash": True, "needs_bhash": False, "has_complete_full": True}
+        texts = lambda e, **k: [t for t, _style, _tip in tags(e, **k)]  # noqa: E731
+        self.assertEqual(texts(entry, is_latest=True), ["Latest", "Recovery points: 3", "Index: complete"])
+        for text, _style, tip in tags(entry):
+            self.assertNotIn(".rzbhash", text)  # file names only in tooltips
+        self.assertIn(".rzbhash", tags(entry)[-1][2])
+        self.assertEqual(texts(dict(entry, bhash_parts=[], missing_images=[1, 2])),
+                         ["Recovery points: 3", "Index: not built"])
+        self.assertEqual(texts(dict(entry, bhash_parts=["sda1"], missing_images=[1])),
+                         ["Recovery points: 3", "Index: incomplete (1/2)"])
+        self.assertEqual(texts(dict(entry, drifted=True, snapshot_count=1)),
+                         ["Recovery points: 1", "Full only: drive name changed"])
+        self.assertEqual(texts(dict(entry, incomplete_count=2, has_complete_full=False)),
+                         ["Recovery points: 3", "Full only: no complete Full backup",
+                          "Interrupted backups: 2"])
+        self.assertEqual(texts(dict(entry, not_indexable_reason="lz4")),
+                         ["Recovery points: 3", "Full only: cannot be indexed"])
+        for text in texts(entry, is_latest=True):
+            self.assertNotRegex(text, r"\d+/\d+ parts")
 
     def test_validation_and_diff_selection(self):
         validate = self.ns["validate_backup_set_choices"]
@@ -2514,7 +2577,7 @@ class BackupSetCardHelpersTest(unittest.TestCase):
             self.assertIsNone(select(["/dev/sda"], {"/dev/sda": {"action": "existing_full",
                                                                   "set_dir": td}}, entries))
             no_index = {"/dev/sda": [dict(ready, has_any_bhash=False)]}
-            self.assertIn("Build Index (.rzbhash)", validate(["/dev/sda"], ok, no_index))
+            self.assertIn("Build Index…", validate(["/dev/sda"], ok, no_index))
             # existing_full never needs an index
             self.assertIsNone(validate(["/dev/sda"], {"/dev/sda": {"action": "existing_full",
                                                                    "set_dir": td}}, no_index))

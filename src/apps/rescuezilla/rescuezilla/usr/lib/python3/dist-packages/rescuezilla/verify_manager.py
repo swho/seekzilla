@@ -42,13 +42,19 @@ from utility import Utility, _
 # (shared with restore_manager.py)
 # ----------------------------------------------------------------------
 
-# diff_synthesizer.py exit codes -> human readable cause
+def N_(string):
+    """Mark `string` for translation (extracted by xgettext -kN_); translated where it is shown."""
+    return string
+
+
+# diff_synthesizer.py exit codes -> human readable cause (English; translated
+# by describe_rzdiff_synth_failure(), since this dict is built at import time).
 RZDIFF_SYNTH_EXIT_DESCRIPTIONS = {
-    1: "differential synthesizer error",
-    3: "base image mismatch (the Base image is not the one this differential backup was taken against)",
-    4: "base image corruption (Base image data does not match its block-hash index: bit rot or tampering)",
-    5: "differential backup corruption (differential metadata or delta data is damaged)",
-    141: "broken pipe (the consumer process exited early)",
+    1: N_("differential synthesizer error"),
+    3: N_("base image mismatch (the Base image is not the one this differential backup was taken against)"),
+    4: N_("base image corruption (Base image data does not match its block-hash index: bit rot or tampering)"),
+    5: N_("differential backup corruption (differential metadata or delta data is damaged)"),
+    141: N_("broken pipe (the consumer process exited early)"),
 }
 
 
@@ -79,7 +85,7 @@ def resolve_rzdiff_base_dir(diff_dir):
     try:
         import diff_format
     except Exception as exc:
-        return None, "Differential backup support is unavailable: " + str(exc)
+        return None, _("Differential backup support is unavailable: {error}").format(error=str(exc))
     manifest = None
     try:
         manifest = diff_format.load_diff_manifest(diff_dir)
@@ -93,9 +99,9 @@ def resolve_rzdiff_base_dir(diff_dir):
         required = (
             base_info.get("suggested_dir_name")
             or base_info.get("relative_path")
-            or "(unknown)"
+            or _("(unknown)")
         )
-        message = (
+        message = _(
             "This is a SeekZilla differential backup. It only contains the blocks that "
             "changed since its Base image and cannot be used without it.\n"
             "Required Base image folder: {required}\n"
@@ -108,10 +114,10 @@ def resolve_rzdiff_base_dir(diff_dir):
 
 def describe_rzdiff_synth_failure(returncode, stderr_text) -> str:
     """Human readable explanation of a non-zero diff_synthesizer exit."""
-    cause = RZDIFF_SYNTH_EXIT_DESCRIPTIONS.get(
-        returncode, "differential synthesizer failed"
-    )
-    text = "diff_synthesizer exit code {rc}: {cause}".format(rc=returncode, cause=cause)
+    cause = _(RZDIFF_SYNTH_EXIT_DESCRIPTIONS.get(
+        returncode, N_("differential synthesizer failed")
+    ))
+    text = _("diff_synthesizer exit code {rc}: {cause}").format(rc=returncode, cause=cause)
     stderr_text = (stderr_text or "").strip()
     if stderr_text:
         text += "\n" + stderr_text
@@ -726,7 +732,9 @@ class VerifyManager:
                 + _("Unable to verify.")
                 + " "
                 + _("Partition {partition_number}").format(partition_number=partition_key)
-                + " (differential backup)\n"
+                + " "
+                + _("(differential backup)")
+                + "\n"
             )
             self.logger.write(partition_summary + details + "\n")
             self.ui_manager.display_error_message(
@@ -758,7 +766,8 @@ class VerifyManager:
                 )
             except OSError as exc:
                 return _fail(
-                    "Unable to start: " + flat_command_string + "\n" + str(exc)
+                    _("Unable to start: {command}").format(command=flat_command_string)
+                    + "\n" + str(exc)
                 )
             # Registered so cancel_verify() terminates the synthesizer too.
             self.proc[synth_key] = synth_proc
@@ -819,10 +828,10 @@ class VerifyManager:
             if synth_rc != 0:
                 details += describe_rzdiff_synth_failure(synth_rc, synth_stderr) + "\n\n"
             details += (
-                "The command used internally was:\n\n"
+                _("The command used internally was:\n\n")
                 + flat_command_string
-                + "\n\npartclone.chkimg exit code "
-                + str(chkimg_rc)
+                + "\n\n"
+                + _("partclone.chkimg exit code {rc}").format(rc=str(chkimg_rc))
                 + ": "
                 + str(stdout)
                 + "\n"
@@ -836,9 +845,11 @@ class VerifyManager:
                 + _("{partition}: filesystem image successfully verified.").format(
                     partition=partition_key
                 )
-                + " (differential, Base: "
-                + os.path.basename(os.path.normpath(base_dir))
-                + ")\n"
+                + " "
+                + _("(differential, Base: {base})").format(
+                    base=os.path.basename(os.path.normpath(base_dir))
+                )
+                + "\n"
             )
         return "ok"
 
