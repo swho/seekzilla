@@ -34,7 +34,7 @@ from parser.sfdisk import Sfdisk
 from logger import Logger
 from parser.partclone import Partclone
 from parser.fsarchiver_image import FsArchiverImage
-from utility import Utility, _
+from utility import Utility, _, join_sentences
 
 
 # ----------------------------------------------------------------------
@@ -636,10 +636,11 @@ class VerifyManager:
                         partition_summary = (
                             _("❌")
                             + " "
-                            + _("Unable to verify.")
-                            + " "
-                            + _("Partition {partition_number}").format(
-                                partition_number=partition_key
+                            + join_sentences(
+                                _("Unable to verify."),
+                                _("Partition {partition_number}").format(
+                                    partition_number=partition_key
+                                ),
                             )
                             + "\n"
                         )
@@ -729,11 +730,11 @@ class VerifyManager:
             partition_summary = (
                 _("❌")
                 + " "
-                + _("Unable to verify.")
-                + " "
-                + _("Partition {partition_number}").format(partition_number=partition_key)
-                + " "
-                + _("(differential backup)")
+                + join_sentences(
+                    _("Unable to verify."),
+                    _("Partition {partition_number}").format(partition_number=partition_key),
+                    _("(differential backup)"),
+                )
                 + "\n"
             )
             self.logger.write(partition_summary + details + "\n")
@@ -842,12 +843,13 @@ class VerifyManager:
         with self.summary_message_lock:
             self.summary_message += (
                 _("✔")
-                + _("{partition}: filesystem image successfully verified.").format(
-                    partition=partition_key
-                )
-                + " "
-                + _("(differential, Base: {base})").format(
-                    base=os.path.basename(os.path.normpath(base_dir))
+                + join_sentences(
+                    _("{partition}: filesystem image successfully verified.").format(
+                        partition=partition_key
+                    ),
+                    _("(differential, Base: {base})").format(
+                        base=os.path.basename(os.path.normpath(base_dir))
+                    ),
                 )
                 + "\n"
             )

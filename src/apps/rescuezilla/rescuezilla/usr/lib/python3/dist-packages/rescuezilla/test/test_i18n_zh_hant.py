@@ -236,6 +236,18 @@ class TestZhHantTranslations(unittest.TestCase):
         # it must be `_("Drive {n}").format(n=1)`.
         self.assertEqual([], find_format_inside_translation())
 
+    def test_no_half_width_colon_or_comma_next_to_chinese(self):
+        # Chinese text uses full-width "：" and "，"; times (10:00), paths and
+        # English fragments are not next to a Chinese character, so they pass.
+        cjk = "[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]"
+        pattern = re.compile("(?<=" + cjk + ")[:,]|[:,](?=" + cjk + ")")
+        bad = [
+            "{m!r}: {s!r}".format(m=key[1][:60], s=msgstr[:80])
+            for key, msgstr in self.catalog.items()
+            if msgstr and pattern.search(msgstr)
+        ]
+        self.assertEqual([], bad)
+
     def test_placeholder_helper(self):
         self.assertEqual(
             placeholders("{a} / {b:.1f} %s 100"), collections.Counter(["{a}", "{b:.1f}", "%s"])

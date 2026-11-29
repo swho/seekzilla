@@ -54,6 +54,25 @@ def _(string):
     return gettext.gettext(string)
 
 
+def join_sentences(*parts):
+    """Join user-visible sentences (or a sentence and a bracketed note) for display.
+
+    English keeps one space between them; the translatable template lets a
+    language without spaces between sentences (Chinese: "{first}{second}")
+    drop it. Empty parts are skipped. Only for text shown to the user: never
+    for paths, commands, log lines or file contents.
+    """
+    result = ""
+    for part in parts:
+        if not part:
+            continue
+        if not result:
+            result = part
+        else:
+            result = _("{first} {second}").format(first=result, second=part)
+    return result
+
+
 class PleaseWaitModalPopup:
     def __init__(self, builder, title, message, on_close_callback=None):
         self._main_window = builder.get_object("main_window")

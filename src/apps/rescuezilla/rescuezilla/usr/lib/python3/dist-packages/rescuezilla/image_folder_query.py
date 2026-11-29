@@ -33,7 +33,7 @@ from parser.redorescue_image import RedoRescueImage
 from parser.qemu_image import QemuImage
 from parser.clonezilla_image import ClonezillaImage
 from parser.redobackup_legacy_image import RedoBackupLegacyImage
-from utility import PleaseWaitModalPopup, ErrorMessageModalPopup, _
+from utility import PleaseWaitModalPopup, ErrorMessageModalPopup, _, join_sentences
 from wizard_state import MOUNT_DIR
 
 import gi
@@ -266,11 +266,11 @@ class ImageFolderQuery:
                     temp_image_dict = ClonezillaImage.get_clonezilla_image_dict(
                         absolute_path, enduser_filename
                     )
-                    error_suffix = _(
-                        "This can happen when loading images which Clonezilla was unable to completely backup."
-                    )
-                    error_suffix += " " + _(
-                        "Any other filesystems within the image should be restorable as normal."
+                    error_suffix = join_sentences(
+                        _(
+                            "This can happen when loading images which Clonezilla was unable to completely backup."
+                        ),
+                        _("Any other filesystems within the image should be restorable as normal."),
                     )
                     # Only 1 Clonezilla image per folder, so consider the image scanned
                     is_image = True
@@ -425,10 +425,11 @@ class ImageFolderQuery:
                             timeout_seconds = 10
                             GLib.idle_add(
                                 self.please_wait_popup.set_secondary_label_text,
-                                _("Scanning: {filename}").format(filename=absolute_path)
-                                + " "
-                                + _("({timeout_seconds} second timeout)").format(
-                                    timeout_seconds=timeout_seconds
+                                join_sentences(
+                                    _("Scanning: {filename}").format(filename=absolute_path),
+                                    _("({timeout_seconds} second timeout)").format(
+                                        timeout_seconds=timeout_seconds
+                                    ),
                                 ),
                             )
                             qemu_img = QemuImage(

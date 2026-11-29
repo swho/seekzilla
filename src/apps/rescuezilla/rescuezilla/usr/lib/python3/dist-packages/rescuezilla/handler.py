@@ -64,6 +64,7 @@ from utility import (
     Utility,
     AreYouSureModalPopup,
     _,
+    join_sentences,
 )
 from wizard_state import (
     Mode,
@@ -1357,6 +1358,28 @@ def backup_set_partition_plan(drive_key, action, entry, parts, parent_dir=""):
             "Saved to: a new folder in {parent} (the name is chosen on the next step)"
         ).format(parent=parent_dir or "?")
     return {"rows": rows, "lines": lines, "omitted": omitted, "saved_to": saved_to}
+
+
+def backup_set_batch_row(needs):
+    """Batch "build all" row above the Step 4 cards.
+
+    `needs`: [(drive_key, index_state)] of the drives whose chosen
+    differential base still misses index files ("none" or "partial").
+    Returns {"visible", "lines", "button"}: one line per state, and
+    "Finish All Indexes…" when every base is only partly indexed.
+    """
+    not_built = [dk for dk, state in needs or [] if state != "partial"]
+    incomplete = [dk for dk, state in needs or [] if state == "partial"]
+    lines = []
+    if not_built:
+        lines.append(_("Index not built: {drives}").format(drives=", ".join(not_built)))
+    if incomplete:
+        lines.append(_("Index incomplete: {drives}").format(drives=", ".join(incomplete)))
+    if incomplete and not not_built:
+        button = _("Finish All Indexes…")
+    else:
+        button = _("Build All Missing Indexes…")
+    return {"visible": bool(lines), "lines": lines, "button": button}
 
 
 def bhash_build_cancel_summary(work, built, skipped=(), errors=(), index_state="partial"):
@@ -3445,7 +3468,7 @@ class Handler:
                 ].set_visible(True)
                 self.network_protocol_widget_dict["network_server_label"][
                     mode
-                ].set_text(_("Share location (UNC path)") + ": ")
+                ].set_text(_("{label}:").format(label=_("Share location (UNC path)")) + " ")
                 self.network_protocol_widget_dict["network_server"][mode].set_visible(
                     True
                 )
@@ -3513,7 +3536,7 @@ class Handler:
                 ].set_visible(True)
                 self.network_protocol_widget_dict["network_server_label"][
                     mode
-                ].set_text(_("Server") + ": ")
+                ].set_text(_("{label}:").format(label=_("Server")) + " ")
                 self.network_protocol_widget_dict["network_server"][mode].set_visible(
                     True
                 )
@@ -3522,7 +3545,7 @@ class Handler:
                 ].set_visible(True)
                 self.network_protocol_widget_dict["network_username_label"][
                     mode
-                ].set_text(_("Username") + ": ")
+                ].set_text(_("{label}:").format(label=_("Username")) + " ")
                 self.network_protocol_widget_dict["network_username"][mode].set_visible(
                     True
                 )
@@ -3582,7 +3605,7 @@ class Handler:
                 ].set_visible(True)
                 self.network_protocol_widget_dict["network_server_label"][
                     mode
-                ].set_text(_("Server") + ": ")
+                ].set_text(_("{label}:").format(label=_("Server")) + " ")
                 self.network_protocol_widget_dict["network_server"][mode].set_visible(
                     True
                 )
@@ -3597,7 +3620,7 @@ class Handler:
                 ].set_visible(True)
                 self.network_protocol_widget_dict["network_remote_path_label"][
                     mode
-                ].set_text(_("Exported path") + ": ")
+                ].set_text(_("{label}:").format(label=_("Exported path")) + " ")
                 self.network_protocol_widget_dict["network_remote_path"][
                     mode
                 ].set_visible(True)
@@ -4573,7 +4596,7 @@ class Handler:
         skipped = incomplete_diff_point_count(panel["points"])
         skipped_text = ""
         if skipped:
-            skipped_text = " " + _(
+            skipped_text = _(
                 "{n} incomplete differential point(s) (interrupted backups) cannot be used and are skipped."
             ).format(n=skipped)
         if not recovery_point_is_selectable(point):
@@ -4601,22 +4624,22 @@ class Handler:
                 text = esc(_("Only {point} will be verified.").format(
                     point=recovery_point_summary(point)))
             else:
-                text = esc(_(
+                text = esc(join_sentences(_(
                     "All {count} recovery points of this folder will be verified (oldest first)."
-                ).format(count=len(panel["points"]) - skipped) + skipped_text)
+                ).format(count=len(panel["points"]) - skipped), skipped_text))
         else:
             if is_diff:
                 text = "<b>" + esc(_(
                     "Image Explorer cannot mount a differential point directly (it needs its Base). Choose a [Full] point to mount it."
                 )) + "</b>"
             else:
-                text = esc(_("Mounts {point}.").format(point=recovery_point_summary(point)))
+                text = esc(join_sentences(
+                    _("Mounts {point}.").format(point=recovery_point_summary(point)), skipped_text
+                ))
                 if not recovery_point_is_complete(point):
                     text = "<b>" + esc(_(
                         "Warning: this Full point is INCOMPLETE ({reason}); some partitions are missing."
                     ).format(reason=point.get("incomplete_reason") or "?")) + "</b>"
-                else:
-                    text += esc(skipped_text)
         # Warnings are bold; plain explanations are small.
         hint.set_markup(text if text.startswith("<b>") else "<small>" + text + "</small>")
         hint.set_visible(True)
@@ -4717,6 +4740,7 @@ class Handler:
         self.bset_batch_button = None
         self.bset_status_label = None
         self.bset_dest_problem_label = None
+        self._bset_status_text = ""
         self.bset_footer_label = None
         self.backup_destination_plan = None
         self.backup_step5_preview_label = None
@@ -5046,6 +5070,7 @@ class Handler:
         self.backup_destination_plan = None
         self._bset_last_parent_dir = None
         self._bset_user_choice_drives = set()
+        self._bset_status_text = ""
         status = getattr(self, "bset_status_label", None)
         if status is not None:
             status.set_text("")
@@ -5530,22 +5555,25 @@ class Handler:
             if choice.get("action") == "existing_diff":
                 entry = find_backup_set_entry(entries, choice.get("set_dir"))
                 if entry and entry.get("missing_images") and not entry.get("drifted"):
-                    needs_drives.append(dk)
+                    needs_drives.append((dk, backup_set_index_state(entry)["state"]))
+        batch = backup_set_batch_row(needs_drives)
+        status_text = getattr(self, "_bset_status_text", "") or ""
         batch_box = getattr(self, "bset_batch_box", None)
         if batch_box is not None:
-            batch_box.set_visible(bool(needs_drives))
+            batch_box.set_visible(batch["visible"])
             if self.bset_batch_label is not None:
-                self.bset_batch_label.set_markup(
-                    "<b>"
-                    + esc(
-                        _("The index of the base backup is missing for: {drives}").format(
-                            drives=", ".join(needs_drives)
-                        )
-                    )
-                    + "</b>"
-                )
+                # One row: the index state per drive, plus the last build result
+                # (the separate status line is hidden meanwhile, saves a row at 734 px).
+                markup = "\n".join("<b>" + esc(line) + "</b>" for line in batch["lines"])
+                if status_text:
+                    markup = join_sentences(markup, "<small>" + esc(status_text) + "</small>")
+                self.bset_batch_label.set_markup(markup)
             if self.bset_batch_button is not None:
-                self.bset_batch_button.set_sensitive(bool(needs_drives) and not building)
+                self.bset_batch_button.set_label(batch["button"])
+                self.bset_batch_button.set_sensitive(batch["visible"] and not building)
+        status = getattr(self, "bset_status_label", None)
+        if status is not None:
+            status.set_visible(bool(status_text) and not (batch_box is not None and batch["visible"]))
         problem_label = getattr(self, "bset_dest_problem_label", None)
         if problem_label is not None:
             problem = (getattr(self, "bset_scan", None) or {}).get("destination_problem")
@@ -5560,14 +5588,14 @@ class Handler:
             )
             other = int(scan.get("other_backups_count") or 0)
             if other:
-                text += " " + _(
+                text = join_sentences(text, _(
                     "Backup folders of other computers or drives are not listed: {count}."
-                ).format(count=other)
+                ).format(count=other))
             legacy = int(scan.get("legacy_flat_diff_count") or 0)
             if legacy:
-                text += " " + _(
+                text = join_sentences(text, _(
                     "Older v2.0-v2.2 differential folders stay restorable from Restore / Verify: {count}."
-                ).format(count=legacy)
+                ).format(count=legacy))
             footer.set_markup("<small>" + esc(text) + "</small>")
 
     def get_backup_set_choices(self):
@@ -5915,7 +5943,7 @@ class Handler:
                     parts=", ".join(cancel_info["left"]) or none
                 )
             )
-        summary = " ".join(sentences)
+        summary = join_sentences(*sentences)
         if state["errors"]:
             ErrorMessageModalPopup(
                 self.builder,
@@ -5925,10 +5953,11 @@ class Handler:
             )
         elif cancel_info is not None:
             self._show_bhash_cancel_summary(cancel_info)
+        self._bset_status_text = summary
         status = getattr(self, "bset_status_label", None)
         if status is not None:
             status.set_text(summary)
-            status.set_visible(True)
+        self._update_backup_set_widgets()  # status line or batch row (whichever is shown)
         return False
 
     def _bhash_work_index_state(self, work):
@@ -6135,6 +6164,10 @@ class Handler:
         backup_partitions_heading = GObject.markup_escape_text(
             _("Backing up the following partition(s)")
         )
+        # The colon is translatable too (Chinese uses a full-width colon).
+        backup_partitions_line = _("{label}:").format(
+            label="<b>" + backup_partitions_heading + "</b>"
+        )
 
         active_drives = self.active_backup_drive_keys or self.selected_drive_keys
         if len(active_drives) > 1:
@@ -6168,7 +6201,7 @@ class Handler:
                 )
                 sections.append(
                     f"<b>[{idx}/{total}] {source_drive_heading}</b> {number} [{size}] ({model})\n"
-                    f"<b>{backup_partitions_heading}</b>:\n"
+                    f"{backup_partitions_line}\n"
                     f"{part_lines}"
                     f"<b>{dest_line}</b>"
                 )
@@ -6208,7 +6241,7 @@ class Handler:
             text_to_display = f"""
 <b>{source_drive_heading}</b> {number} [{size}] ({model})
 
-<b>{backup_partitions_heading}</b>:
+{backup_partitions_line}
 {partition_list_string}
 
 {compression_string}
@@ -6264,6 +6297,9 @@ class Handler:
         source_image_heading = _("Source image")
         destination_drive_msg = _("Destination drive")
         restoring_following_partition_msg = _("Restoring the following partitions")
+        restoring_following_partition_line = _("{label}:").format(
+            label="<b>" + restoring_following_partition_msg + "</b>"
+        )
 
         # SeekZilla v2.3: name the recovery point of a multi-point backup set.
         recovery_point_line = ""
@@ -6283,7 +6319,7 @@ class Handler:
 <b>{source_image_heading}</b> {source_image_absolute_path}{recovery_point_line}
 <b>{destination_drive_msg}</b> {destination_drive_description}
 
-<b>{restoring_following_partition_msg}</b>:
+{restoring_following_partition_line}
 {restore_partition_list_string}
 
 {overwriting_partition_table_string}
@@ -6335,12 +6371,15 @@ class Handler:
         source_image_heading = _("Source drive")
         destination_drive_msg = _("Destination drive")
         restoring_following_partition_msg = _("Cloning the following partitions")
+        restoring_following_partition_line = _("{label}:").format(
+            label="<b>" + restoring_following_partition_msg + "</b>"
+        )
 
         text_to_display = f"""
 <b>{source_image_heading}</b> {source_image_absolute_path}
 <b>{destination_drive_msg}</b> {destination_drive_description}
 
-<b>{restoring_following_partition_msg}</b>:
+{restoring_following_partition_line}
 {clone_partition_list_string}
 
 {overwriting_partition_table_string}

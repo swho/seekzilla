@@ -45,7 +45,7 @@ from logger import Logger
 from parser.lvm import Lvm
 from parser.partclone import Partclone
 from parser.proc_partitions import ProcPartitions
-from utility import Utility, _
+from utility import Utility, _, join_sentences
 from verify_manager import (
     build_rzdiff_synth_cmd_list,
     describe_rzdiff_synth_failure,
@@ -2169,11 +2169,12 @@ class RestoreManager:
 
         def _fail(details):
             partition_summary = (
-                _(
-                    "Error restoring partition {image_key} to {destination_partition}."
-                ).format(image_key=image_key, destination_partition=dest_key)
-                + " "
-                + _("(differential backup)")
+                join_sentences(
+                    _(
+                        "Error restoring partition {image_key} to {destination_partition}."
+                    ).format(image_key=image_key, destination_partition=dest_key),
+                    _("(differential backup)"),
+                )
                 + "\n"
             )
             if self.logger is not None:

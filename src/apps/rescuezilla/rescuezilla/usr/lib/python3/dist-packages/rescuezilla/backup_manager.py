@@ -55,7 +55,7 @@ from parser.parted import Parted
 from parser.proc_mdstat import ProcMdstat
 from parser.sfdisk import Sfdisk
 from parser.swappt import Swappt
-from utility import Utility, _
+from utility import Utility, _, join_sentences
 
 
 def normalize_drive_key(drive_key: str) -> str:
@@ -399,6 +399,53 @@ RZDIFF_REASON_MISSING_BASE_IMAGE = "missing_base_image"
 RZDIFF_REASON_UNREADABLE_BASE_IMAGE = "unreadable_base_image"
 RZDIFF_REASON_UNSAFE_NAME = "unsafe_partition_name"
 RZDIFF_REASON_CLONING = "cloning"
+
+
+def diff_full_reason_text(reason, partition, detail=""):
+    """Plain summary sentence for a partition saved as a full copy in diff mode.
+
+    `reason` is the manifest code (RZDIFF_REASON_*; it is still written to the
+    manifest unchanged); this is only what the backup summary shows. Unknown
+    codes fall back to the technical `detail`.
+    """
+    texts = {
+        RZDIFF_REASON_FALLBACK: _(
+            "{partition}: the partition changed too much since the base backup (for example it was resized or has another file system), so it was saved as a full copy."
+        ),
+        RZDIFF_REASON_DD: _(
+            "{partition}: this partition is saved with partclone.dd, which cannot save only the changes, so it was saved as a full copy."
+        ),
+        RZDIFF_REASON_COMPRESSION: _(
+            "{partition}: saving only the changes needs zstd or gzip compression, so it was saved as a full copy."
+        ),
+        RZDIFF_REASON_MISSING_BHASH: _(
+            "{partition}: the base has no index for this partition, so it was saved as a full copy."
+        ),
+        RZDIFF_REASON_INVALID_BHASH: _(
+            "{partition}: the index of the base for this partition is damaged, so it was saved as a full copy."
+        ),
+        RZDIFF_REASON_MISSING_BASE_DIR: _(
+            "{partition}: the base backup folder was not found, so it was saved as a full copy."
+        ),
+        RZDIFF_REASON_MISSING_BASE_IMAGE: _(
+            "{partition}: the base backup has no image of this partition, so it was saved as a full copy."
+        ),
+        RZDIFF_REASON_UNREADABLE_BASE_IMAGE: _(
+            "{partition}: the image of this partition in the base backup cannot be read, so it was saved as a full copy."
+        ),
+        RZDIFF_REASON_UNSAFE_NAME: _(
+            "{partition}: this partition name cannot be used for a differential backup, so it was saved as a full copy."
+        ),
+        RZDIFF_REASON_CLONING: _(
+            "{partition}: cloning cannot save only the changes, so it was copied in full."
+        ),
+    }
+    template = texts.get(reason)
+    if template is None:
+        return _(
+            "{partition}: only the changes could not be saved ({detail}), so it was saved as a full copy."
+        ).format(partition=partition, detail=detail or str(reason))
+    return template.format(partition=partition)
 
 
 def _sibling_script_path(script_name: str) -> str:
@@ -2873,8 +2920,10 @@ class BackupManager:
             ).format(
                 partition=partition_key, reason=str(elig["reason"]), detail=str(elig["detail"])
             )
-            self._log(notice + "\n")
-            self._add_summary(notice + "\n")
+            self._log(notice + "\n")  # technical (code + detail) for the log
+            self._add_summary(
+                diff_full_reason_text(elig["reason"], partition_key, str(elig["detail"])) + "\n"
+            )
             return "full", elig["reason"]
 
         meta_path, diff_seekidx_path, diff_prefix = get_rzdiff_partition_paths(
@@ -3007,8 +3056,10 @@ class BackupManager:
                 base=str(base_dir),
                 details=writer_stderr or "diff_writer exit code 42",
             )
-            self._log(notice + "\n")
-            self._add_summary(notice + "\n")
+            self._log(notice + "\n")  # technical details for the log
+            self._add_summary(
+                diff_full_reason_text(RZDIFF_REASON_FALLBACK, partition_key, writer_stderr) + "\n"
+            )
             return "full", RZDIFF_REASON_FALLBACK
 
         if p_partclone.returncode == 0 and comp_rc == 0 and split_rc == 0:
@@ -3062,15 +3113,17 @@ class BackupManager:
             self.succeeded_partition_count += 1
             changed_text = ""
             if isinstance(stats, dict):
-                changed_text = " " + _("({changed}/{total} changed 1 MiB chunks)").format(
+                changed_text = _("({changed}/{total} changed 1 MiB chunks)").format(
                     changed=stats.get("changed_chunks"),
                     total=stats.get("num_chunks"),
                 )
             self._add_summary(
-                _("Successful differential backup of partition {partition_name}").format(
-                    partition_name=partition_key
+                join_sentences(
+                    _("Successful differential backup of partition {partition_name}").format(
+                        partition_name=partition_key
+                    ),
+                    changed_text,
                 )
-                + changed_text
                 + "\n"
             )
             return "diff", None
@@ -3078,11 +3131,12 @@ class BackupManager:
         # Hard failure (partclone error, corrupt input, disk full ...).
         self.failed_partition_count += 1
         partition_summary = (
-            _("<b>Failed to backup partition</b> {partition_name}").format(
-                partition_name=partition_key
+            join_sentences(
+                _("<b>Failed to backup partition</b> {partition_name}").format(
+                    partition_name=partition_key
+                ),
+                _("(differential)"),
             )
-            + " "
-            + _("(differential)")
             + "\n"
         )
         self._add_summary(partition_summary)
@@ -3571,13 +3625,11 @@ class BackupManager:
             # after the stop request are not guaranteed), so the message must
             # match: this recovery point is incomplete.
             succeeded = False
-            message = (
-                (message + "\n" if message else "")
-                + _("User requested operation to stop.")
-                + " "
-                + _(
+            message = (message + "\n" if message else "") + join_sentences(
+                _("User requested operation to stop."),
+                _(
                     "This backup point is incomplete: it is kept, marked incomplete, and never used as a differential base."
-                )
+                ),
             )
         callback_succeeded = succeeded
         try:

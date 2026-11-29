@@ -25,7 +25,9 @@ import types
 import unittest
 from unittest import mock
 
+import backup_manager
 import block_hash as bh
+import utility
 
 # Shared fixtures of the sibling test module (works for `discover -s test`
 # and for `python3 -m unittest test.test_step4_timeline`).
@@ -335,6 +337,80 @@ class CancelSummaryTest(unittest.TestCase):
         self.assertIn("Continue Building Index…", info["text"])
 
 
+class JoinSentencesTest(unittest.TestCase):
+    def test_english_keeps_one_space_and_skips_empty_parts(self):
+        join = utility.join_sentences
+        self.assertEqual(join("First.", "Second."), "First. Second.")
+        self.assertEqual(join("A.", "", None, "B.", "(1/3 changed)"), "A. B. (1/3 changed)")
+        self.assertEqual(join("", "Only."), "Only.")
+        self.assertEqual(join(), "")
+        self.assertEqual(join("Braces {x} stay.", "{y}"), "Braces {x} stay. {y}")
+
+    def test_a_translation_without_spaces_glues_the_sentences(self):
+        fake_zh = {"{first} {second}": "{first}{second}"}
+        with mock.patch.object(utility, "_", lambda s: fake_zh.get(s, s)):
+            self.assertEqual(utility.join_sentences("已停止操作。", "此備份未完成。"),
+                             "已停止操作。此備份未完成。")
+            self.assertEqual(utility.join_sentences("分割區 sda1 差異備份成功", "（1/3 個區塊有變更）"),
+                             "分割區 sda1 差異備份成功（1/3 個區塊有變更）")
+
+    def test_handler_and_backup_manager_use_it_for_sentence_joins(self):
+        # Footer sentences and the build summary go through join_sentences (template
+        # "{first} {second}"), so a translation can drop the space.
+        _cls, ns = tdi.load_handler_class(
+            {"GObject": types.SimpleNamespace(markup_escape_text=lambda s: s)})
+        calls = []
+        ns["join_sentences"] = lambda *parts: calls.append(parts) or "|".join(p for p in parts if p)
+        h = ns["Handler"].__new__(ns["Handler"])
+        h.bset_scan = {"other_backups_count": 2, "legacy_flat_diff_count": 1}
+        h.bset_cards, h.bset_entries_by_drive, h.bset_choices = {}, {}, {}
+        h.bset_batch_box = h.bset_batch_label = h.bset_batch_button = None
+        h.bset_dest_problem_label = h.bset_status_label = None
+        h.bset_footer_label = tdi._FakeWidget()
+        h._update_backup_set_widgets()
+        self.assertEqual(h.bset_footer_label.text.count("|"), 2)
+        self.assertNotIn(". Backup folders", h.bset_footer_label.text)
+
+
+class DiffFullReasonTextTest(unittest.TestCase):
+    def test_every_manifest_code_has_a_plain_sentence(self):
+        codes = [v for k, v in vars(backup_manager).items() if k.startswith("RZDIFF_REASON_")]
+        self.assertGreaterEqual(len(codes), 10)
+        unknown = backup_manager.diff_full_reason_text("no_such_code", "sda9", "tech detail")
+        self.assertIn("(tech detail)", unknown)
+        for code in codes:
+            text = backup_manager.diff_full_reason_text(code, "/dev/sdb2", "detail-xyz")
+            self.assertTrue(text.startswith("/dev/sdb2: "), (code, text))
+            if "_" in code:  # snake_case codes ("cloning" is also a plain word)
+                self.assertNotIn(code, text)
+            self.assertNotIn("detail-xyz", text)  # a specific sentence, not the fallback
+            self.assertNotIn(".rzbhash", text)
+        self.assertEqual(
+            backup_manager.diff_full_reason_text("missing_base_bhash", "sdb2"),
+            "sdb2: the base has no index for this partition, so it was saved as a full copy.",
+        )
+
+
+class BatchRowTest(unittest.TestCase):
+    def setUp(self):
+        _cls, self.ns = tdi.load_handler_class({})
+        self.row = self.ns["backup_set_batch_row"]
+
+    def test_not_built_incomplete_and_both(self):
+        self.assertEqual(self.row([]), {"visible": False, "lines": [],
+                                        "button": "Build All Missing Indexes…"})
+        self.assertEqual(self.row([("/dev/sda", "none")]),
+                         {"visible": True, "lines": ["Index not built: /dev/sda"],
+                          "button": "Build All Missing Indexes…"})
+        self.assertEqual(self.row([("/dev/sda", "partial"), ("/dev/sdb", "partial")]),
+                         {"visible": True, "lines": ["Index incomplete: /dev/sda, /dev/sdb"],
+                          "button": "Finish All Indexes…"})
+        self.assertEqual(self.row([("/dev/sda", "partial"), ("/dev/sdb", "none")]),
+                         {"visible": True,
+                          "lines": ["Index not built: /dev/sdb", "Index incomplete: /dev/sda"],
+                          "button": "Build All Missing Indexes…"})
+
+
 class PartialIndexWorkflowTest(unittest.TestCase):
     """Fake-GTK Step 4: an index build cancelled half-way leaves a partly indexed base."""
 
@@ -386,6 +462,12 @@ class PartialIndexWorkflowTest(unittest.TestCase):
         self.assertEqual(self._active(card), [("existing_diff", self.base)])
         self.assertIn("Index: not built", card["tag_texts"][self.base])
         self.assertEqual(card["build_buttons"][self.base].text, "Build Index…")
+        # Batch row: "not built" wording, the usual button, the result on the same row.
+        self.assertTrue(h.bset_batch_box.visible)
+        self.assertTrue(h.bset_batch_label.text.startswith("<b>Index not built: /dev/sda</b>"))
+        self.assertIn("Index building was cancelled; not finished: sda1, sda2.", h.bset_batch_label.text)
+        self.assertEqual(h.bset_batch_button.text, "Build All Missing Indexes…")
+        self.assertFalse(h.bset_status_label.visible)  # merged into the batch row
         h.next_tab(None)
         self.assertEqual(h.current_page, self.ns["Page"].BACKUP_DESTINATION_FOLDER)
         self.assertIn("Build Index…", self.errors[-1])
@@ -420,6 +502,13 @@ class PartialIndexWorkflowTest(unittest.TestCase):
         self.assertIn("Finished (index kept): sda1\nNot finished: sda2", note.secondary)
         self.assertIn("Continue Building Index…", note.secondary)
         self.assertIn("not finished: sda2", h.bset_status_label.text)
+        # Batch row: "incomplete" wording and "Finish All Indexes…"; the build
+        # result sits on the same row (the status line is hidden).
+        self.assertTrue(h.bset_batch_label.text.startswith("<b>Index incomplete: /dev/sda</b> <small>"))
+        self.assertIn("Index built for: sda1. Index building was cancelled; not finished: sda2.",
+                      h.bset_batch_label.text)
+        self.assertEqual(h.bset_batch_button.text, "Finish All Indexes…")
+        self.assertFalse(h.bset_status_label.visible)
         # The card now shows the partial state in plain words.
         card = h.bset_cards["/dev/sda"]
         self.assertEqual(self._active(card), [("existing_diff", self.base)])  # choice kept

@@ -44,6 +44,7 @@ import diff_format as df
 import diff_synthesizer as ds
 import seekable_compressor as sc
 from backup_manager import BackupManager, check_diff_eligibility
+import utility
 from utility import Utility
 
 PKG_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -467,7 +468,11 @@ class DifferentialBackupTest(_FakeBinMixin, unittest.TestCase):
         self.assertIn("Info-bhash-sda1.rzbhash", names)
         # No partial differential leftovers, and (no diff partition) no manifest
         self.assertFalse(any(df.is_diff_artifact_filename(n) for n in names), names)
-        self.assertIn("fallback", bm.summary_message.lower())
+        # Summary: plain words; the log keeps the technical "fallback" notice.
+        self.assertIn("sda1: the partition changed too much since the base backup", bm.summary_message)
+        self.assertIn("so it was saved as a full copy.", bm.summary_message)
+        self.assertNotIn("fallback_incompatible_base", bm.summary_message)
+        self.assertIn("fallback", bm.logger.text.lower())
         self.assertBaseUntouched()
 
     def test_fallback_reasons_without_matching_base_bhash(self):
@@ -476,6 +481,12 @@ class DifferentialBackupTest(_FakeBinMixin, unittest.TestCase):
         self.backup_partition(bm, self.write_dev("sdb1", self.new_img), "sdb1", "ext4")
         self.assertEqual(bm.rzdiff_full_partitions["sdb1"]["reason"], "missing_base_bhash")
         self.assertIn("Info-bhash-sdb1.rzbhash", os.listdir(diff_dir))
+        # The code stays in the manifest data; the summary shows plain words only.
+        self.assertIn("sdb1: the base has no index for this partition, so it was saved as a full copy.",
+                      bm.summary_message)
+        self.assertNotIn("missing_base_bhash", bm.summary_message)
+        self.assertNotIn(".rzbhash", bm.summary_message)
+        self.assertIn("missing_base_bhash", bm.logger.text)  # technical detail kept in the log
         self.assertBaseUntouched()
 
     def test_check_diff_eligibility_reasons(self):
@@ -1462,6 +1473,12 @@ class _FakeWidget:
         self.markup = markup
         self.text = markup
 
+    def set_label(self, label):
+        self.text = label
+
+    def get_label(self):
+        return self.text
+
     def get_padding(self):
         return self.padding
 
@@ -1616,7 +1633,7 @@ def load_handler_class(extra_ns):
         "datetime": _dt.datetime, "block_hash": bh, "Utility": Utility,
         "Mode": wizard_state.Mode, "Page": wizard_state.Page, "_": lambda s: s,
         "compute_backup_dest_dirs": backup_manager.compute_backup_dest_dirs,
-        "re": re, "backup_set": backup_set,
+        "re": re, "backup_set": backup_set, "join_sentences": utility.join_sentences,
     }
     ns.update(extra_ns)
     exec(compile(ast.Module(body=body, type_ignores=[]), path, "exec"), ns)
@@ -1996,6 +2013,7 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         self.assertIn("sda1 (ntfs): only the changes are saved", card["plan_label"].text)
         self.assertNotIn("must be built first", card["plan_label"].text)
         self.assertIn("Index built for: sda1.", h.bset_status_label.text)
+        self.assertTrue(h.bset_status_label.visible)  # no batch row: the status line shows it
         # Next proceeds: Step 5 proposes the snapshot name for a differential point
         h.next_tab(None)
         self.assertEqual(len(self.errors), 1)
