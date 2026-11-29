@@ -464,7 +464,7 @@ class PartialIndexWorkflowTest(unittest.TestCase):
         self.assertEqual(card["build_buttons"][self.base].text, "Build Index…")
         # Batch row: "not built" wording, the usual button, the result on the same row.
         self.assertTrue(h.bset_batch_box.visible)
-        self.assertTrue(h.bset_batch_label.text.startswith("<b>Index not built: /dev/sda</b>"))
+        self.assertTrue(h.bset_batch_label.text.startswith("<b>Index not built: /dev/sda</b>\n<small>"))
         self.assertIn("Index building was cancelled; not finished: sda1, sda2.", h.bset_batch_label.text)
         self.assertEqual(h.bset_batch_button.text, "Build All Missing Indexes…")
         self.assertFalse(h.bset_status_label.visible)  # merged into the batch row
@@ -504,7 +504,8 @@ class PartialIndexWorkflowTest(unittest.TestCase):
         self.assertIn("not finished: sda2", h.bset_status_label.text)
         # Batch row: "incomplete" wording and "Finish All Indexes…"; the build
         # result sits on the same row (the status line is hidden).
-        self.assertTrue(h.bset_batch_label.text.startswith("<b>Index incomplete: /dev/sda</b> <small>"))
+        # The build result is on its own line under the bold index line.
+        self.assertTrue(h.bset_batch_label.text.startswith("<b>Index incomplete: /dev/sda</b>\n<small>"))
         self.assertIn("Index built for: sda1. Index building was cancelled; not finished: sda2.",
                       h.bset_batch_label.text)
         self.assertEqual(h.bset_batch_button.text, "Finish All Indexes…")

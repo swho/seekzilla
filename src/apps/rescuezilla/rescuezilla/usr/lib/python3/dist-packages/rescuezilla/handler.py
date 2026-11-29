@@ -5566,7 +5566,8 @@ class Handler:
                 # (the separate status line is hidden meanwhile, saves a row at 734 px).
                 markup = "\n".join("<b>" + esc(line) + "</b>" for line in batch["lines"])
                 if status_text:
-                    markup = join_sentences(markup, "<small>" + esc(status_text) + "</small>")
+                    # Own line: glued to the bold index line it read as one sentence.
+                    markup += "\n<small>" + esc(status_text) + "</small>"
                 self.bset_batch_label.set_markup(markup)
             if self.bset_batch_button is not None:
                 self.bset_batch_button.set_label(batch["button"])
@@ -6106,7 +6107,9 @@ class Handler:
         choice_lines = self._backup_choice_lines(indexed=indexed)
         if choice_lines:
             if len(choice_lines) == 1:
-                text = "<b>" + heading + "</b> " + esc(choice_lines[0][1])
+                # join_sentences: "Label: value" in English, no space after the
+                # full-width colon in Chinese.
+                text = join_sentences("<b>" + heading + "</b>", esc(choice_lines[0][1]))
             else:
                 text = "<b>" + heading + "</b>\n" + "\n".join(
                     "    " + esc(_("{drive}: {description}").format(drive=dk, description=desc))
@@ -6114,7 +6117,7 @@ class Handler:
                 )
         elif selection is None:
             mode = _("Full (Seekable Index + 1 MiB Block-Hash)") if indexed else _("Full")
-            return "<b>" + heading + "</b> " + esc(mode)
+            return join_sentences("<b>" + heading + "</b>", esc(mode))
         else:
             base_dirs = selection.get("base_dirs_by_drive") or {}
             base_names = [
@@ -6122,8 +6125,9 @@ class Handler:
                 + os.path.basename(os.path.normpath(path))
                 for dk, path in base_dirs.items()
             ]
-            text = "<b>" + heading + "</b> " + esc(
-                _("Differential (Base: {base})").format(base=", ".join(base_names))
+            text = join_sentences(
+                "<b>" + heading + "</b>",
+                esc(_("Differential (Base: {base})").format(base=", ".join(base_names))),
             )
         if selection is None:
             return text
