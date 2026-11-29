@@ -1,8 +1,8 @@
 [![Rescuezilla banner](docs/images/banner.big.png)](https://rescuezilla.com)
 
-# SeekZilla（瞬尋救援龍）— Seekable Index, Multi-Disk & Hybrid Differential Backup (`v2.3`)
+# SeekZilla（瞬尋救援龍）— Seekable Index, Multi-Disk & Hybrid Differential Backup (`v2.3.1`)
 
-> **非官方衍生分支聲明（GPL-3.0-or-later）**：**SeekZilla** 為 [rescuezilla/rescuezilla](https://github.com/rescuezilla/rescuezilla) 的社群衍生分支（分支 `feature/seekable-index`；最新定版標籤 [`2.7.0-seekzilla-v2.3`](https://github.com/swho/rescuezilla/releases/tag/2.7.0-seekzilla-v2.3)），與官方 Rescuezilla 專案無隸屬或背書關係。所有修改與全新設計視覺素材均依 **GNU GPL v3.0 or later** 釋出，詳細修改紀錄與實測證據請見 [`FORK_NOTES.md`](FORK_NOTES.md)。
+> **非官方衍生分支聲明（GPL-3.0-or-later）**：**SeekZilla** 為 [rescuezilla/rescuezilla](https://github.com/rescuezilla/rescuezilla) 的社群衍生分支（分支 `feature/seekable-index`；最新定版標籤 [`2.7.0-seekzilla-v2.3.1`](https://github.com/swho/rescuezilla/releases/tag/2.7.0-seekzilla-v2.3.1)），與官方 Rescuezilla 專案無隸屬或背書關係。所有修改與全新設計視覺素材均依 **GNU GPL v3.0 or later** 釋出，詳細修改紀錄與實測證據請見 [`FORK_NOTES.md`](FORK_NOTES.md)。
 
 ---
 
@@ -13,9 +13,9 @@
 2. **一次只能備份一顆磁碟**：擁有多顆硬碟時，必須守在電腦前等第一顆備份數小時結束，再手動重走一次精靈流程。
 3. **每次都得重新寫入數百 GB 完整備份**：日常僅異動少數檔案，卻沒有基準點差異備份機制。
 
-**SeekZilla (`v2.3`)** 在 **完整備份（Base）維持 100% 官方 Rescuezilla / Clonezilla 還原格式相容** 的前提下，新增以下能力：
+**SeekZilla (`v2.3.1`)** 在 **完整備份（Base）維持 100% 官方 Rescuezilla / Clonezilla 還原格式相容** 的前提下，新增以下能力：
 
-| 功能項目 | 官方原版 Rescuezilla | SeekZilla (`v2.3`) |
+| 功能項目 | 官方原版 Rescuezilla | SeekZilla (`v2.3.1`) |
 |---|---|---|
 | **隨機存取索引（`.rzidx`）** | 無（需 `O(N)` 整包線性解壓，常耗時數十分鐘～數小時） | **備份時同步原子寫入 `Info-seekidx-<part>.rzidx`**，支援 `O(1)` 毫秒級定位單幀（實測 1.18 TiB 實體備份 **0.000s～0.543s** 瞬開） |
 | **混合區塊級差異備份（`.rzbhash` + `rzdiff`）** | 無（每次皆需重寫整顆磁碟完整備份） | **Step 4 選完目的資料夾即自動掃描並選擇完整／差異備份**，即時預覽各分割區 `DIFF`／`FULL`／`NEEDS INDEX` 計畫（3 區變 4 區、改格式、磁碟名稱漂移均清楚標示）；差異備份僅儲存異動 1 MiB 區塊（Depth-1，**永不修改 Base**），支援直接整碟還原、`partclone.chkimg` 校驗、一鍵 `merge` 合併回原版獨立完整映像、以及免解壓瞬開單檔瀏覽 |
@@ -33,6 +33,15 @@
 > - 官方內建舊版 Image Explorer 僅支援 `gzip` / `xz` / `uncompressed` 完整備份；瀏覽 `zstd` 與 `rzdiff` 差異備份請搭配 **`SeekZilla Browser`**（`rescuezilla-browser`），或於 Step 6 選用 `gzip` 完整備份。
 
 ---
+
+## v2.3.1：每顆磁碟的時間軸與預設繁體中文
+
+依實機測試 `v2.3` 的回饋修正：
+
+- **Backup Step 4 每顆磁碟一條時間軸**：由舊到新排列這顆磁碟現有的時間點，標出差異備份的「基準」，最右邊是「本次備份」；較舊的點收合成「更早 N 個」。狀態標籤改成白話（最新、N 個時間點、索引：已建立／尚未建立／未完成（1/2）、只能完整備份：原因），每個分割區這次怎麼存也用一句話說明，取代 `3 DIFF · 0 FULL · 1 waiting for .rzbhash`。
+- **建索引中途取消**：已完成的分割區索引會保留（行為與 `v2.3` 相同）。卡片會明確顯示「索引未完成：2 個分割區中已有 1 個建立索引…」、按鈕變成「繼續建立索引…」，沒有索引的分割區這次存完整；取消時的說明框會列出已完成／未完成的分割區，一個都沒完成時則說明沒有保留任何索引。
+- **預設繁體中文**：開機選單預設「中文(繁體)」。修正原版的問題：選繁體中文時程式其實會退回簡體翻譯；現在建置時會把繁中翻譯同時安裝成 `zh_TW`／`zh_HK`／`zh_MO`。SeekZilla 新增的所有介面文字都已翻成台灣用語（分割區、上一步／下一步、全形標點），並有測試防止日後新增的字串漏翻。
+- **時間點面板**：欄位標題固定在清單上方；備份完成摘要用白話說明為什麼某個分割區存完整。
 
 ## v2.3：統一備份集資料夾與時間點還原
 
@@ -110,6 +119,7 @@
 | **Ubuntu 24.04 Noble（6 核容器，64 MiB 真實系統執行檔語料）** | 舊 `zlib1g gzip -6 (8t, 1M)`：`189.5 MB/s` (41.24%) → 新 `libdeflate gzip -6 (auto, 1M)`：**`727.3 MB/s` (3.84×, 40.91%)** → 新預設 `libzstd zstd -3 (auto, 4M)`：**`1,745.6 MB/s` (9.21×, 39.66%)** |
 | **VMware Live ISO 實機（2 vCPU / 2 GiB RAM，64 MiB 語料）** | 舊 `zlib1g`：`73.8 MB/s` (39.84%) → 新 `libdeflate`：**`243.6 MB/s` (3.30×, 39.25%)** → 新預設 `libzstd 4M`：**`715.9 MB/s` (9.70×, 33.70%)** |
 | **實體雙 NVMe 裸機多磁碟備份稽核（i9-13980HX，2.271 TiB → 1.153 TiB）** | 9 個分區全數 `Partclone exit code: 0`、`Info-img-id.txt` SHA-512 100% 吻合、抽樣解壓 496 個 frame（含全部 314 個跨 4 GB split 邊界幀）**0 錯誤**；全部 8 個可瀏覽分區透過 `.rzidx` 於 **0.000s～0.543s** 瞬開 |
+| **自動化單元測試與實機測試 (`v2.3.1`)** | Noble Docker 單元測試 **367 / 367 通過**、`ruff` 0 錯誤、繁中翻譯 641 條 `msgfmt -c` 通過；獨立審查以 3,000 組隨機輸入比對，介面重寫後交給備份引擎的參數與 `v2.3` 完全相同。以 commit `ebe58ffd` 建出的 Live ISO 在 VMware 以預設開機項目進入繁中（`LANG=zh_TW.UTF-8`），歡迎畫面與精靈皆為繁中；建索引在第一個分割區完成前／完成一個後取消、接著差異備份並還原，雜湊皆相符；四個時間點的還原回歸測試通過。最後兩個純顯示修正（commit `1a8d6286`）只以單元測試與主機渲染驗證。 |
 | **自動化單元測試與實機測試 (`v2.3`)** | Noble Docker 單元測試 **341 / 341 通過**、`ruff` 0 錯誤；三次獨立審查（邏輯層、備份介面、修正複查），指出的問題（同母片 UUID 相同除外）均已修正並附回歸測試；主機上以 Xvfb 渲染真實 GTK3 畫面（`1920×1080`、`1280×666`）。VMware Live ISO 實機測試（以 commit `a9d15dd5` 建出的整合測試 ISO，ISO 內程式與 commit 逐檔比對相同；真實 `partclone` 與真實 GTK）：完整 → 差異 → 第二份完整 → 第二份差異共四個時間點，逐一還原後各分割區內容雜湊與當時相符，Verify 全數通過；由精靈啟動的雙磁碟差異備份與非預設時間點還原皆正確；時間點面板在 Live ISO 的 `1280×800` 下選取列可見、Base 欄完整、無水平捲軸。Release ISO 於打 tag 後建置，其檢查結果不記錄在本檔。 |
 | **自動化單元測試與 Live E2E (`v2.2.2`)** | Noble Docker 單元測試 **224 / 224 通過** + **VMware Live ISO 實機 GTK3 Step 1→5 E2E 通過**（真實 `lsblk`/`parted` 雙碟掃描 381 MB 舊版無索引備份 → Step 4 自動辨識 `2/2 drives · Needs .rzbhash index` → 內建多核心即時補建 5 區 `.rzbhash` 且原檔 100% 零異動 → 自動轉為 `Ready` 進入 Step 5 `-diff-seekzilla`，並補齊 Step 4 返回 Step 3 同磁碟免重掛避開 `busy` 測試）+ `SeekZilla Browser` **217 / 217 通過**（`ruff` 0 錯誤）；VMware Live ISO 亦完成 FAT32 / Btrfs / NTFS Full Base → V2 異動 → 差異備份（大小僅為 Base 的 **8.8%**、Base 零異動）→ `VerifyManager` (`partclone.chkimg`) → 1-bit 基準損毀阻斷（exit `4`）→ `partclone.restore` V2 100% SHA-256 吻合 → `merge` 合併回原版完整映像 → `SeekZilla Browser` **0.002s～0.004s** 瞬開與 100% SHA-256 復原 |
 

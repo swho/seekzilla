@@ -142,8 +142,36 @@ In full compliance with the upstream **GNU General Public License v3.0 or later
      - An ordinary folder that happens to contain files named `parts` and `disk` (or another image marker) is treated as an image folder and cannot be used as a destination or contain one.
      - The destination scan runs synchronously on the GTK main thread; its duration on a large, cold USB HDD has not been measured.
      - Upstream Rescuezilla / Clonezilla restoring a v2.3 set root, and Clonezilla `ocs-sr` in general, were not tested.
+11. **v2.3.1 Per-Drive Step 4 Timeline & Traditional Chinese by Default (2026-11-29, tag `2.7.0-seekzilla-v2.3.1`)** — follow-up to testing v2.3 from USB on real hardware:
+   - **Backup Step 4 cards (`handler.py`)**: each drive card draws a left-to-right timeline of the selected backup folder (existing points, the base marked, a "This backup" block at the right end, older points collapsed into "+N older"). Status tags are in plain words (Latest, number of recovery points, Index: complete / not built / incomplete n/m, Full only: reason). The per-partition plan says in words what happens to each partition, replacing `N DIFF · N FULL · N waiting for .rzbhash`; Step 7 uses the same wording.
+   - **Interrupted index builds**: `.rzbhash` files are written per partition, so cancelling keeps the finished ones (unchanged since v2.2). The card now says so ("Index incomplete: n of m partitions are indexed…", button "Continue Building Index…", the partitions without an index are listed as saved in full), and the cancel dialog lists finished and unfinished partitions, or says that no index was kept when none finished. The batch row tells "Index not built" from "Index incomplete" ("Finish All Indexes…"). Backup behaviour is unchanged from v2.3: a review compared the engine inputs of both versions on 3,000 random inputs and found no difference.
+   - **Recovery point panels**: the column header sits above the scrolled list and stays aligned with the columns; the list scrolls only when the selected row is not fully visible.
+   - **Traditional Chinese**:
+     - The boot menu defaults to 中文(繁體) (`zh_Hant-item`, kernel `locale=zh_TW`).
+     - `src/apps/common.app.mk` copies the zh_Hant catalogue to `zh_TW`, `zh_HK` and `zh_MO` (real `.mo` files, no directory symlink). Before, both Python gettext and glibc fell back from `zh_TW` to the Simplified Chinese `zh` catalogue, so choosing 中文(繁體) showed Simplified Chinese (upstream issue).
+     - Every SeekZilla interface string is wrapped in `_()` and translated into Taiwan Traditional Chinese (641 messages; existing translations normalised: 分割區, 上一步／下一步 >, full-width punctuation). Sentences shown together are joined through a translatable template (`utility.join_sentences`), so Chinese has no stray spaces.
+     - `test/test_i18n_zh_hant.py` fails when a string has no Traditional Chinese translation, placeholders differ, `_()` wraps a `.format()` call, or a half-width colon / comma sits next to Chinese text.
+   - **Backup summary** explains each "saved as a full copy" reason in plain words; the reason codes are still stored in the manifest.
+   - **Known limitations (in addition to v2.3's)**:
+     - At the Live ISO's `1280×800`, the Step 4 card area is short; with two drives the second card's per-partition lines need scrolling.
+     - Shrinking the window to `1024×600` hides part of the Image Explorer panel's default row behind the button bar.
+     - The Restore image list's Description column has a fixed width (upstream) and truncates tags such as `[6 points]`; the banner is an image, so its text stays English.
 
 ## Current Verification Status
+
+- **Verified (`v2.3.1`, tag `2.7.0-seekzilla-v2.3.1` on `feature/seekable-index`)**:
+  - Ubuntu 24.04 Noble Docker (`Python 3.12`): **367 / 367 tests passing**; `ruff` 0 errors; `msgfmt -c` on the zh_Hant catalogue: 641 translated messages.
+  - Independent read-only review of the v2.3.1 diff: engine inputs identical to v2.3 on 3,000 random inputs, AST scans for translated strings used in logic, mutation checks (18 of 20 caught; the 2 survivors do not change behaviour). Every should-fix item was fixed.
+  - Host rendering of the real glade + `Handler` under a private Xvfb display, in English and in Traditional Chinese (Noto Sans CJK TC), at `1920×1080` and `1280×734`, with automatic checks for horizontal scrolling, window growth, and recovery point header visibility and alignment.
+  - On a Live ISO built from commit `ebe58ffd` (integration-test build with SSH, booted in a VMware VM with the default boot entry, which gave `locale=zh_TW` and `LANG=zh_TW.UTF-8`; the package files in the ISO matched the commit file by file and the four Traditional Chinese catalogues were identical):
+    - The welcome screen and the wizard were in Traditional Chinese (glade and Python strings), with no Simplified Chinese.
+    - Step 4 showed the timeline cards for two real disks.
+    - Index build cancelled before any partition finished: no index kept, card "索引：尚未建立", Next refused for Differential. Cancelled after one partition: "索引：未完成（1/2）" and "繼續建立索引…"; the following differential saved the indexed partition as differences and the other in full (summary in plain words), the point restored with matching hashes, and "繼續建立索引…" finished the index.
+    - Recovery point headers stayed visible and aligned in Restore, Verify and Image Explorer after resizing and rescanning.
+    - Regression: Full → Differential → Full → Differential restored with matching hashes and Verify passed; a destination inside a backup set was refused; a late cancel was reported as cancelled with consistent text.
+  - The last code commit `1a8d6286` (two display-only fixes: no space after the Step 7 "備份模式：" label, and the index build result on its own line under the batch row) was checked with the unit tests and host rendering only, not in the VM.
+  - Not covered: a late cancel triggered from the GUI, mounting in Image Explorer, booting with zh_HK / zh_MO, keyboard navigation.
+- **Release ISO (`v2.3.1`)**: built from the `2.7.0-seekzilla-v2.3.1` tag after this file was written; its checks are not recorded here.
 
 - **Verified (`v2.3`, tag `2.7.0-seekzilla-v2.3` on `feature/seekable-index`)**:
   - Ubuntu 24.04 Noble Docker (`Python 3.12`): **341 / 341 tests passing** (incl. `test_backup_set.py` backup-set discovery / timeline / plan / incomplete-point / truncated-base / destination-inside-set / engine refusal tests built with the real `BackupManager` and fake `partclone`, `test_recovery_point_ui.py` Restore / Verify / Image Explorer panel tests that rebuild points through the real restore and verify pipelines, and the Step 4 / 5 / 7 card workflow tests), `ruff check --select F` 0 errors.
