@@ -705,7 +705,7 @@ class ImageFolderQuery:
             GLib.idle_add(
                 ErrorMessageModalPopup.display_nonfatal_warning_message,
                 self.builder,
-                "Failed to scan for images:\n\n" + formatted_exceptions,
+                _("Failed to scan for images:") + "\n\n" + formatted_exceptions,
             )
         # Relying on CPython GIL to access the self.image_dict
         GLib.idle_add(self._populate_image_list_table)

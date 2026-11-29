@@ -82,6 +82,15 @@ class _FakeGrid(tdi._FakeWidget):
         self.cells[(col, row)] = child
 
 
+class _FakeSizeGroup:
+    def __init__(self, mode=None):
+        self.mode = mode
+        self.widgets = []
+
+    def add_widget(self, widget):
+        self.widgets.append(widget)
+
+
 class _FakeStore:
     def __init__(self):
         self.rows = []
@@ -174,6 +183,8 @@ class RecoveryPointUiTest(unittest.TestCase):
 
         gtk = tdi._make_fake_gtk()
         gtk.Grid = _FakeGrid
+        gtk.SizeGroup = _FakeSizeGroup
+        gtk.SizeGroupMode = types.SimpleNamespace(HORIZONTAL="h")
         self.Handler, self.ns = tdi.load_handler_class(
             {
                 "Gtk": gtk,
@@ -490,6 +501,23 @@ class RecoveryPointUiTest(unittest.TestCase):
         self.assertEqual(cell(5, 4), "initial install")
         self.assertTrue(all(cell(3, r).endswith(("KB", "MB", "B")) for r in range(1, 5)))
         self.assertIn("rebuilt from its Base", panel["hint"].markup)
+        # Column headers live above the scrolled list (never scrolled away) and
+        # share one horizontal size group per column with that column's cells.
+        header = panel["header_grid"]
+        vbox = panel["scrolled"].get_parent()
+        self.assertIs(header.get_parent(), vbox)
+        self.assertEqual(vbox.get_children().index(header) + 1,
+                         vbox.get_children().index(panel["scrolled"]))
+        self.assertTrue(header.visible)
+        self.assertNotIn((0, 0), grid.cells)  # no header row inside the scrolled grid
+        self.assertEqual([header.cells[(c, 0)].markup for c in range(6)],
+                         ["<small><b>%s</b></small>" % t for t in
+                          ("Point in time", "Type", "Base", "Data", "Folder", "Notes")])
+        for col, group in enumerate(panel["size_groups"]):
+            self.assertEqual(group.mode, "h")
+            self.assertIs(group.widgets[0], header.cells[(col, 0)])
+            for r in range(1, 5):
+                self.assertIn(grid.cells[(col, r)], group.widgets)
 
         # Default: the newest point (differential on the snapshot Full).
         image = self._restore_to_engine(h)
@@ -661,6 +689,7 @@ class RecoveryPointUiTest(unittest.TestCase):
         self.select(objects, "verify", self.key(pts["root"]), self.key(other))
         self.assertTrue(panel["frame"].visible)
         self.assertFalse(panel["scrolled"].get_visible())
+        self.assertFalse(panel["header_grid"].get_visible())  # headers hide with the list
         self.assertIn("2 folders selected", panel["intro"].text)
         self.assertIn("5 images", panel["intro"].text)
         images = run_next()

@@ -22,7 +22,7 @@ from os.path import isdir, isfile
 from typing import Callable, Optional
 
 from logger import Logger
-from utility import Utility
+from utility import Utility, _
 
 # To maximize Rescuezilla's support for Clonezilla image format, this file is currently largely a Python port of
 # Clonezilla's Logical Volume Manager handling.
@@ -183,8 +183,9 @@ class Lvm:
                             to_shutdown_lv = logical_volume_dict["lv_name"]
                         else:
                             display_error_message(
-                                "Could not find LV path or name. Unexpected "
-                                + str(logical_volume_dict)
+                                _("Could not find LV path or name. Unexpected {data}").format(
+                                    data=str(logical_volume_dict)
+                                )
                             )
                             print("No lv path or name found. Unexpected.")
                             continue
@@ -230,8 +231,9 @@ class Lvm:
                             to_shutdown_vg = volume_group_dict["vg_name"]
                         else:
                             display_error_message(
-                                "Could not find VG path or name. Unexpected "
-                                + str(volume_group_dict)
+                                _("Could not find VG path or name. Unexpected {data}").format(
+                                    data=str(volume_group_dict)
+                                )
                             )
                             print("No vg path or name found. Unexpected.")
                             continue

@@ -1026,7 +1026,9 @@ class BackupManager:
             except OSError:
                 self._log("Unable to remove: " + file_path)
                 with self.summary_message_lock:
-                    self.summary_message += "Unable to remove: " + file_path + "\n"
+                    self.summary_message += (
+                        _("Unable to remove: {path}").format(path=file_path) + "\n"
+                    )
 
     def is_backup_in_progress(self):
         with self.backup_in_progress_lock:
@@ -2320,8 +2322,9 @@ class BackupManager:
                                 vg_name = vg_dict["vg_name"]
                             else:
                                 self.ui_manager.display_error_message(
-                                    summary_message="Could not find volume group name vg_name in "
-                                    + str(vg_dict)
+                                    summary_message=_(
+                                        "Could not find volume group name vg_name in {data}"
+                                    ).format(data=str(vg_dict))
                                 )
                                 # TODO: Re-evaluate how exactly Clonezilla uses /NOT_FOUND and whether introducing it here
                                 # TODO: could improve Rescuezilla/Clonezilla interoperability.
@@ -2330,8 +2333,9 @@ class BackupManager:
                                 pv_uuid = vg_dict["pv_uuid"]
                             else:
                                 self.ui_manager.display_error_message(
-                                    summary_message="Could not find physical volume UUID pv_uuid in "
-                                    + str(vg_dict)
+                                    summary_message=_(
+                                        "Could not find physical volume UUID pv_uuid in {data}"
+                                    ).format(data=str(vg_dict))
                                 )
                                 continue
                             relevant_vg_name_dict[vg_name] = partition_key
@@ -2377,8 +2381,9 @@ class BackupManager:
                             lv_path = lv_dict["lv_path"]
                         else:
                             self.ui_manager.display_error_message(
-                                summary_message="Could not find lv_path name in "
-                                + str(lv_dict)
+                                summary_message=_("Could not find lv_path name in {data}").format(
+                                    data=str(lv_dict)
+                                )
                             )
                             continue
                         file_command_process, flat_command_string, failed_message = (
@@ -2885,7 +2890,7 @@ class BackupManager:
                 meta_path, diff_seekidx_path, stats_json_path, diff_prefix
             ):
                 self._log("Unable to remove: " + failed)
-                self._add_summary("Unable to remove: " + failed + "\n")
+                self._add_summary(_("Unable to remove: {path}").format(path=failed) + "\n")
 
         writer_cmd_list = build_diff_writer_cmd_list(
             elig["base_bhash_path"],
@@ -3548,7 +3553,8 @@ class BackupManager:
                         filehandle.flush()
                 else:
                     self.ui_manager.display_error_message(
-                        summary_message="Failed to output checksum file Info-img-id.txt: "
+                        summary_message=_("Failed to output checksum file Info-img-id.txt:")
+                        + " "
                         + process.stdout
                         + "\n\n"
                         + process.stderr

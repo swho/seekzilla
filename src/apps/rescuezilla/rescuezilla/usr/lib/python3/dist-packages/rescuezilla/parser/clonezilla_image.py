@@ -253,10 +253,8 @@ class ClonezillaImage:
                     )
 
         if is_display_multidisk:
-            multidisk_desc = _(
-                "Drive {drive_number}".format(
-                    drive_number=str(self.enduser_drive_number)
-                )
+            multidisk_desc = _("Drive {drive_number}").format(
+                drive_number=str(self.enduser_drive_number)
             )
             self.enduser_filename = enduser_filename + " (" + multidisk_desc + ")"
         else:
@@ -834,10 +832,8 @@ class ClonezillaImage:
             flat_string += "ECRYPTFS: "
         if self.is_display_multidisk:
             flat_string += (
-                _(
-                    "Drive {drive_number}".format(
-                        drive_number=str(self.enduser_drive_number)
-                    )
+                _("Drive {drive_number}").format(
+                    drive_number=str(self.enduser_drive_number)
                 )
                 + ": "
             )

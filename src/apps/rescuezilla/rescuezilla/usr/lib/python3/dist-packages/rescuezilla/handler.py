@@ -1359,13 +1359,16 @@ def backup_set_partition_plan(drive_key, action, entry, parts, parent_dir=""):
     return {"rows": rows, "lines": lines, "omitted": omitted, "saved_to": saved_to}
 
 
-def bhash_build_cancel_summary(work, built, skipped=(), errors=()):
+def bhash_build_cancel_summary(work, built, skipped=(), errors=(), index_state="partial"):
     """Short explanation after Build Index was cancelled.
 
     `work`: [(drive_key, base_dir, PtclImageSet)] that was requested;
-    `built` / `skipped`: short partition names; `errors`: "part: error" texts.
-    Finished partitions keep their index (each file is written atomically);
-    the unfinished ones can be indexed later with Continue Building Index….
+    `built` / `skipped`: short partition names; `errors`: "part: error" texts;
+    `index_state`: backup_set_index_state() of the base(s) AFTER the re-scan.
+    "partial": the finished partitions keep their index (each file is written
+    atomically) and Continue Building Index… indexes the rest; until then the
+    rest is saved as a full copy. "none": nothing was kept, the card shows
+    Build Index… again and Differential stays blocked.
     """
     built = list(built or [])
     finished = set(built) | set(skipped or ())
@@ -1375,11 +1378,22 @@ def bhash_build_cancel_summary(work, built, skipped=(), errors=()):
         part = getattr(img, "short_part", None) or "?"
         if part not in finished and part not in failed and part not in left:
             left.append(part)
-    none = _("none")
-    text = _(
-        "Finished (index kept): {done}\nNot finished: {left}\n\nYou can continue later: click Continue Building Index…. Until then, partitions without an index are saved as a full copy."
-    ).format(done=", ".join(built) or none, left=", ".join(left) or none)
-    return {"title": _("Index building was cancelled"), "text": text, "done": built, "left": left}
+    if index_state == "none":
+        text = _(
+            "No partition finished indexing, so no index was kept. To save only the changes, click Build Index… again, or choose Full or New backup folder."
+        )
+    else:
+        none = _("none")
+        text = _(
+            "Finished (index kept): {done}\nNot finished: {left}\n\nYou can continue later: click Continue Building Index…. Until then, partitions without an index are saved as a full copy."
+        ).format(done=", ".join(built) or none, left=", ".join(left) or none)
+    return {
+        "title": _("Index building was cancelled"),
+        "text": text,
+        "done": built,
+        "left": left,
+        "index_state": index_state,
+    }
 
 
 def backup_set_choice_description(choice, entry=None, indexed=False):
@@ -4002,6 +4016,10 @@ class Handler:
         scrolled.set_propagate_natural_height(True)
         scrolled.set_overlay_scrolling(False)
         scrolled.add(viewport)
+        # Column headers sit ABOVE the scrolled list (never scrolled away);
+        # one horizontal size group per column keeps them aligned with the rows.
+        header_grid, size_groups = self._build_recovery_point_headers()
+        vbox.pack_start(header_grid, False, False, 0)
         vbox.pack_start(scrolled, False, False, 0)
 
         hint = Gtk.Label()
@@ -4034,6 +4052,8 @@ class Handler:
             "scope": "all",
             "scrolled": scrolled,
             "rows_box": rows_box,
+            "header_grid": header_grid,
+            "size_groups": size_groups,
             "hint": hint,
             "radios": collections.OrderedDict(),
             "root_key": None,
@@ -4059,6 +4079,86 @@ class Handler:
             except Exception:
                 traceback.print_exc()
         return panel
+
+    def _build_recovery_point_headers(self):
+        """(header Gtk.Grid, [Gtk.SizeGroup per column]) of a recovery point panel.
+
+        The headers are not inside the scrolled list, so scrolling to the
+        selected point can never hide them. Each column's header and cells share
+        a horizontal size group, and the header grid is kept exactly as wide as
+        the rows grid (see _sync_recovery_point_header), so the columns line up.
+        """
+        esc = GObject.markup_escape_text
+        header = Gtk.Grid()
+        header.set_column_spacing(12)
+        # rows_box border (4) + the ScrolledWindow's IN shadow (1)
+        header.set_margin_start(5)
+        headers = (
+            _("Point in time"), _("Type"), _("Base"), _("Data"), _("Folder"), _("Notes"),
+        )
+        groups = []
+        has_groups = hasattr(Gtk, "SizeGroup") and hasattr(Gtk, "SizeGroupMode")
+        for col, text in enumerate(headers):
+            head = Gtk.Label()
+            head.set_markup("<small><b>" + esc(text) + "</b></small>")
+            head.set_xalign(0.0)
+            if col == 0:
+                head.set_margin_start(24)
+            if col in SEEKZILLA_RP_ELLIPSIZED_COLUMNS:
+                head.set_ellipsize(Pango.EllipsizeMode.END)
+            if col == 5:
+                head.set_hexpand(True)
+            header.attach(head, col, 0, 1, 1)
+            group = None
+            if has_groups:
+                try:
+                    group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+                    group.add_widget(head)
+                except Exception:
+                    traceback.print_exc()
+                    group = None
+            groups.append(group)
+        return header, groups
+
+    @staticmethod
+    def _rp_size_group_add(panel, col, widget):
+        groups = panel.get("size_groups") or []
+        group = groups[col] if col < len(groups) else None
+        if group is not None:
+            try:
+                group.add_widget(widget)
+            except Exception:
+                traceback.print_exc()
+
+    def _queue_recovery_point_header_sync(self, mode, grid):
+        panel = (getattr(self, "rp_panels", None) or {}).get(mode)
+        if panel and not panel.get("header_sync_pending"):
+            panel["header_sync_pending"] = True
+            GLib.idle_add(self._sync_recovery_point_header, mode, grid)
+
+    def _sync_recovery_point_header(self, mode, grid):
+        """Make the header grid exactly as wide as the rows grid (real GTK only).
+
+        The rows grid is narrower by the list's vertical scrollbar when it is
+        shown; with the same width (and the same size groups) both grids give
+        every column the same width.
+        """
+        panel = (getattr(self, "rp_panels", None) or {}).get(mode)
+        if not panel:
+            return False
+        panel["header_sync_pending"] = False
+        header = panel.get("header_grid")
+        try:
+            rows_width = grid.get_allocated_width()
+            header_width = header.get_allocated_width()
+            if rows_width <= 1 or header_width <= 1 or not grid.get_mapped():
+                return False
+            margin_end = max(0, header_width + header.get_margin_end() - rows_width)
+            if abs(margin_end - header.get_margin_end()) > 1:
+                header.set_margin_end(margin_end)
+        except Exception:
+            traceback.print_exc()
+        return False
 
     def _init_recovery_point_fit(self, panel):
         """Keep the Step 2 table AND the panel inside the visible viewport (1280x720).
@@ -4277,6 +4377,7 @@ class Handler:
                 if panel["scope_box"] is not None:
                     panel["scope_box"].set_visible(False)
                 panel["scrolled"].set_visible(False)
+                panel["header_grid"].set_visible(False)
                 panel["hint"].set_visible(False)
             return
         intros = {
@@ -4294,21 +4395,11 @@ class Handler:
         if panel["scope_box"] is not None:
             panel["scope_box"].set_visible(True)
         panel["scrolled"].set_visible(True)
+        panel["header_grid"].set_visible(True)
 
         grid = Gtk.Grid()
         grid.set_column_spacing(12)
         grid.set_row_spacing(1)
-        headers = (
-            _("Point in time"), _("Type"), _("Base"), _("Data"), _("Folder"), _("Notes"),
-        )
-        for col, text in enumerate(headers):
-            head = Gtk.Label()
-            head.set_markup("<small><b>" + esc(text) + "</b></small>")
-            head.set_xalign(0.0)
-            if col == 0:
-                head.set_margin_start(24)
-            grid.attach(head, col, 0, 1, 1)
-
         # "(latest)" marks the newest COMPLETE point (the Restore default),
         # never an interrupted one.
         panel["latest_key"] = recovery_point_latest_key(points)
@@ -4346,6 +4437,7 @@ class Handler:
                     point.get("notes") or "",
                 ]
                 grid.attach(radio, 0, row, 1, 1)
+                self._rp_size_group_add(panel, 0, radio)
                 for col, text in enumerate(cells, start=1):
                     cell = Gtk.Label()
                     cell.set_tooltip_text(point.get("dir") or text if col == 4 else text)
@@ -4365,6 +4457,7 @@ class Handler:
                     if col == 5:
                         cell.set_hexpand(True)
                     grid.attach(cell, col, row, 1, 1)
+                    self._rp_size_group_add(panel, col, cell)
                 panel["radios"][point["key"]] = radio
                 radio.connect("toggled", self._on_recovery_point_toggled, mode, point["key"])
             selected = panel["radios"].get(panel["selected_key"])
@@ -4383,6 +4476,10 @@ class Handler:
         if hasattr(grid, "get_allocated_height"):
             try:
                 grid.connect("size-allocate", lambda *_a, m=mode: self._queue_recovery_point_scroll(m))
+                grid.connect(
+                    "size-allocate",
+                    lambda g, _alloc, m=mode: self._queue_recovery_point_header_sync(m, g),
+                )
             except Exception:
                 traceback.print_exc()
         self._queue_recovery_point_scroll(mode)
@@ -4424,9 +4521,17 @@ class Handler:
                 return False  # not allocated yet: "size-allocate" queues us again
             adj = scrolled.get_vadjustment()
             top, page = adj.get_value(), adj.get_page_size()
-            if y < top:
+            if y + height <= page:
+                # The selected row fits on the first page: always show the top
+                # of the list (an offset left over from a smaller, earlier fit
+                # would otherwise stay).
+                if top != 0:
+                    adj.set_value(0)
+            elif top <= y and y + height <= top + page:
+                pass  # the whole selected row is visible: never move the list
+            elif y < top:
                 adj.set_value(max(0, y - 2))
-            elif y + height > top + page:
+            else:
                 adj.set_value(min(adj.get_upper() - page, y + height - page + 2))
         except Exception:
             traceback.print_exc()
@@ -5799,7 +5904,11 @@ class Handler:
         cancel_info = None
         if state["cancelled"]:
             cancel_info = bhash_build_cancel_summary(
-                state["work"], state["built"], state["skipped"], state["errors"]
+                state["work"],
+                state["built"],
+                state["skipped"],
+                state["errors"],
+                index_state=self._bhash_work_index_state(state["work"]),
             )
             sentences.append(
                 _("Index building was cancelled; not finished: {parts}.").format(
@@ -5821,6 +5930,26 @@ class Handler:
             status.set_text(summary)
             status.set_visible(True)
         return False
+
+    def _bhash_work_index_state(self, work):
+        """Index state of the base(s) of `work` after the re-scan.
+
+        "partial" as soon as one base kept a partial index (its card then shows
+        Continue Building Index…), "none" when no base has any index, else the
+        state of the first base found.
+        """
+        states = []
+        for dk, base_dir, _img in work or []:
+            norm = os.path.normpath(base_dir or "")
+            for entry in (getattr(self, "bset_entries_by_drive", None) or {}).get(dk) or []:
+                if os.path.normpath(entry.get("latest_full_dir") or "") == norm:
+                    states.append(backup_set_index_state(entry)["state"])
+                    break
+        if "partial" in states:
+            return "partial"
+        if states and all(state == "none" for state in states):
+            return "none"
+        return states[0] if states else "partial"
 
     def _show_bhash_cancel_summary(self, info):
         """Short non-blocking note after Build Index was cancelled (what is kept / left)."""

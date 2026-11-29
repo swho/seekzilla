@@ -991,7 +991,7 @@ msgid "Differential backup of {partition_name} ({filesystem}) to {destination} (
 msgstr "差異備份 {partition_name}（{filesystem}）到 {destination}（基準：{base}）"
 
 msgid "Differential backup fallback for {partition}: the partition is not compatible with base image {base} ({details}). Saving a full image of this partition instead."
-msgstr "{partition} 改用完整備份：此分割區與基準映像 {base} 不相容（{details}），改為儲存此分割區的完整映像。"
+msgstr "{partition} 無法以差異方式備份：此分割區與基準映像 {base} 不相容（{details}），改為儲存完整映像。"
 
 msgid "({changed}/{total} changed 1 MiB chunks)"
 msgstr "（{changed}/{total} 個 1 MiB 區塊有變更）"
@@ -1009,7 +1009,7 @@ msgid "Failed to write differential backup manifest into {path}: {error}"
 msgstr "無法將差異備份資訊清單寫入 {path}：{error}"
 
 msgid "Differential backup: {n} partition(s) saved as differences against base image {base}. Keep the base image folder next to this backup; both are required to restore."
-msgstr "差異備份：{n} 個分割區已以基準映像 {base} 的差異儲存。請將基準映像資料夾保留在此備份旁邊；還原時兩者缺一不可。"
+msgstr "差異備份：{n} 個分割區已儲存為相對於基準映像 {base} 的差異。請將基準映像資料夾保留在此備份旁邊；還原時兩者缺一不可。"
 
 msgid "This backup point is incomplete: it is kept, marked incomplete, and never used as a differential base."
 msgstr "此備份時間點未完成：會保留並標示為未完成，但不會作為差異備份的基準。"
@@ -1048,7 +1048,7 @@ msgid "no Partclone image that can be indexed"
 msgstr "沒有可建立索引的 Partclone 映像"
 
 msgid "{kinds} cannot be indexed (zstd / gzip / uncompressed Partclone only)"
-msgstr "{kinds}無法建立索引（僅支援 zstd／gzip／未壓縮的 Partclone 映像）"
+msgstr "{kinds} 無法建立索引（僅支援 zstd／gzip／未壓縮的 Partclone 映像）"
 
 msgid "Initial Full ({t})"
 msgstr "初始完整備份（{t}）"
@@ -1084,7 +1084,7 @@ msgid "Selected folder is not a full backup: {path}"
 msgstr "選取的資料夾不是完整備份：{path}"
 
 msgid "Differential backup into {path} is not possible: {reason}. Choose Full (new full point in this folder) or New Folder."
-msgstr "無法在 {path} 中進行差異備份：{reason}。請選擇「完整」（在此資料夾新增完整備份時間點）或「新資料夾」。"
+msgstr "無法在 {path} 中進行差異備份：{reason}。請選擇「完整」（在此資料夾新增完整備份時間點）或「新備份資料夾」。"
 
 msgid "Differential base folder does not exist: {path}"
 msgstr "差異備份的基準資料夾不存在：{path}"
@@ -1180,7 +1180,7 @@ msgid "No destination drive selected. Please select destination drive to overwri
 msgstr "尚未選取目的地磁碟機。請選取要覆寫的目的地磁碟機"
 
 msgid "Recovery Point (Point-in-Time Restore)"
-msgstr "時間點（還原到指定時間點）"
+msgstr "選擇要還原的時間點"
 
 msgid "Recovery Points (Verify)"
 msgstr "時間點（驗證）"
@@ -1404,10 +1404,10 @@ msgid "Original backup files are only read, never modified."
 msgstr "原始備份檔只會被讀取，絕不會被修改。"
 
 msgid "Cancelling… (finishing the current block)"
-msgstr "正在取消…（完成目前的區塊）"
+msgstr "正在取消…（等目前的區塊處理完）"
 
 msgid "{done} / {total} read · {rate:.1f} MB/s · ETA {eta}"
-msgstr "已讀取 {done} / {total} · {rate:.1f} MB/s · 剩餘 {eta}"
+msgstr "已讀取 {done} / {total} · {rate:.1f} MB/s · 剩餘時間 {eta}"
 
 msgid "Built {built} .rzbhash index file(s)."
 msgstr "已建立 {built} 個 .rzbhash 索引檔。"
@@ -1708,25 +1708,25 @@ msgid "The backup folder of this drive with the newest backup."
 msgstr "此磁碟機最近一次備份所在的備份資料夾。"
 
 msgid "Recovery points: {count}"
-msgstr "時間點：{count}"
+msgstr "{count} 個時間點"
 
 msgid "The index (Info-bhash-<partition>.rzbhash files next to the Full backup) lets a differential backup save only the changes."
 msgstr "有了索引（完整備份旁的 Info-bhash-<partition>.rzbhash 檔），差異備份就能只儲存變更部分。"
 
 msgid "Full only: drive name changed"
-msgstr "僅能完整：磁碟機名稱已變更"
+msgstr "只能完整備份：磁碟機名稱已變更"
 
 msgid "Saved when this drive was named {old}; it is now {new}."
 msgstr "儲存時此磁碟機名稱為 {old}，目前為 {new}。"
 
 msgid "Full only: no complete Full backup"
-msgstr "僅能完整：無已完成的完整備份"
+msgstr "只能完整備份：沒有已完成的完整備份"
 
 msgid "Full only: cannot be indexed"
-msgstr "僅能完整：無法建立索引"
+msgstr "只能完整備份：無法建立索引"
 
 msgid "Index: complete"
-msgstr "索引：完整"
+msgstr "索引：已建立"
 
 msgid "Index: not built"
 msgstr "索引：尚未建立"
@@ -1765,10 +1765,10 @@ msgid "This backup creates a new backup folder with a Full backup; later differe
 msgstr "本次備份會建立新的備份資料夾並存放完整備份；之後的差異備份可依此為基準。"
 
 msgid "+{count} older"
-msgstr "+{count} 個更早"
+msgstr "更早 {count} 個"
 
 msgid "+{count} more"
-msgstr "+{count} 個"
+msgstr "中間還有 {count} 個"
 
 msgid "Differential (not possible)"
 msgstr "差異（無法使用）"
@@ -2187,3 +2187,33 @@ msgstr "分割區 {key} 沒有對應的已儲存映像。"
 
 msgid "Could not extract image compression."
 msgstr "無法取得映像的壓縮格式。"
+
+msgid "Unable to remove: {path}"
+msgstr "無法移除：{path}"
+
+msgid "Could not find volume group name vg_name in {data}"
+msgstr "在 {data} 中找不到磁碟區群組名稱 vg_name"
+
+msgid "Could not find physical volume UUID pv_uuid in {data}"
+msgstr "在 {data} 中找不到實體磁碟區 UUID pv_uuid"
+
+msgid "Could not find lv_path name in {data}"
+msgstr "在 {data} 中找不到 lv_path 名稱"
+
+msgid "Failed to output checksum file Info-img-id.txt:"
+msgstr "無法輸出檢查碼檔案 Info-img-id.txt："
+
+msgid "Differential backup into {path} is not possible: {reason}. Choose Full (new full point in this folder) or New backup folder."
+msgstr "無法在 {path} 中進行差異備份：{reason}。請選擇「完整」（在此資料夾新增完整備份時間點）或「新備份資料夾」。"
+
+msgid "Failed to scan for images:"
+msgstr "掃描映像失敗："
+
+msgid "Could not find LV path or name. Unexpected {data}"
+msgstr "找不到 LV 路徑或名稱。非預期的資料：{data}"
+
+msgid "Could not find VG path or name. Unexpected {data}"
+msgstr "找不到 VG 路徑或名稱。非預期的資料：{data}"
+
+msgid "No partition finished indexing, so no index was kept. To save only the changes, click Build Index… again, or choose Full or New backup folder."
+msgstr "沒有任何分割區完成索引，因此沒有保留任何索引。若要只儲存變更部分，請再按一下「建立索引…」，或改選「完整」或「新備份資料夾」。"

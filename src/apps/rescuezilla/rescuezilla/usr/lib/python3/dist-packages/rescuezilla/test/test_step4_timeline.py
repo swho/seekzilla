@@ -221,6 +221,8 @@ class IndexStateTest(unittest.TestCase):
              ("no_full", 1, 1)),
             (dict(self.base, drifted=True, bhash_parts=["a"], missing_images=[]),
              ("drifted", 1, 1)),
+            # No index and nothing to index (normally not_indexable is set): never "complete".
+            (dict(self.base, bhash_parts=[], missing_images=[]), ("none", 0, 0)),
         ]
         for entry, (state, done, total) in cases:
             got = self.state(entry)
@@ -325,6 +327,12 @@ class CancelSummaryTest(unittest.TestCase):
         self.assertIn("saved as a full copy", info["text"])
         info = self.ns["bhash_build_cancel_summary"](work[:1], [], [], [])
         self.assertIn("Finished (index kept): none\nNot finished: sda1", info["text"])
+        # After the re-scan nothing is indexed: no "Continue", no empty kept list.
+        info = self.ns["bhash_build_cancel_summary"](work, [], [], [], index_state="none")
+        self.assertEqual(info["text"], tdi.NO_INDEX_KEPT_TEXT)
+        self.assertEqual(info["left"], ["sda1", "sda2", "sdb1", "sdb2"])
+        info = self.ns["bhash_build_cancel_summary"](work, ["sda1"], [], [], index_state="partial")
+        self.assertIn("Continue Building Index…", info["text"])
 
 
 class PartialIndexWorkflowTest(unittest.TestCase):
@@ -346,6 +354,41 @@ class PartialIndexWorkflowTest(unittest.TestCase):
     def _parts(self):
         return collections.OrderedDict([("/dev/sda", collections.OrderedDict(
             [("/dev/sda1", {"filesystem": "ntfs"}), ("/dev/sda2", {"filesystem": "ntfs"})]))])
+
+    def test_cancel_during_the_first_partition_keeps_nothing(self):
+        self._add_second_partition()
+        h, objects = self._handler(parts_by_drive=self._parts())
+        h._on_image_folder_scan_complete()
+        card = h.bset_cards["/dev/sda"]
+        calls = []
+
+        def cancel_mid_partition(*args, **kwargs):
+            calls.append(args[0][0])
+            kwargs["cancel_event"].set()  # the user pressed Cancel during sda1
+            raise bh.BhashBuildCancelledError("cancelled")
+
+        with mock.patch.object(bh, "build_bhash_from_splits", side_effect=cancel_mid_partition):
+            card["build_buttons"][self.base].emit("clicked")
+            state = h._diff_bhash_build_state
+            tdi._DeferredThread.instances[0].run()
+            self._drain_idle()
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(state["cancelled"])
+        self.assertEqual(state["built"], [])
+        for part in ("sda1", "sda2"):
+            self.assertFalse(os.path.exists(os.path.join(self.base, bh.bhash_index_filename(part))))
+        note = h._bhash_cancel_dialog
+        self.assertEqual(note.kwargs["text"], "Index building was cancelled")
+        self.assertEqual(note.secondary, tdi.NO_INDEX_KEPT_TEXT)
+        self.assertNotIn("Finished (index kept)", note.secondary)
+        # The card and Next agree with the note.
+        card = h.bset_cards["/dev/sda"]
+        self.assertEqual(self._active(card), [("existing_diff", self.base)])
+        self.assertIn("Index: not built", card["tag_texts"][self.base])
+        self.assertEqual(card["build_buttons"][self.base].text, "Build Index…")
+        h.next_tab(None)
+        self.assertEqual(h.current_page, self.ns["Page"].BACKUP_DESTINATION_FOLDER)
+        self.assertIn("Build Index…", self.errors[-1])
 
     def test_cancel_after_the_first_partition_then_continue(self):
         self._add_second_partition()
@@ -375,6 +418,7 @@ class PartialIndexWorkflowTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.base, bh.bhash_index_filename("sda2"))))
         note = h._bhash_cancel_dialog
         self.assertIn("Finished (index kept): sda1\nNot finished: sda2", note.secondary)
+        self.assertIn("Continue Building Index…", note.secondary)
         self.assertIn("not finished: sda2", h.bset_status_label.text)
         # The card now shows the partial state in plain words.
         card = h.bset_cards["/dev/sda"]

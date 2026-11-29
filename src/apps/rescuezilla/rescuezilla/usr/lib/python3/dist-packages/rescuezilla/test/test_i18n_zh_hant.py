@@ -126,6 +126,40 @@ def extract_python_strings(package_dir=PACKAGE_DIR):
     return found
 
 
+def find_format_inside_translation(package_dir=PACKAGE_DIR):
+    """["file:line"] of `_("...".format(...))`: formatting first means the lookup never matches."""
+    found = []
+    for root, dirs, files in os.walk(package_dir):
+        dirs[:] = sorted(d for d in dirs if d not in ("test", "__pycache__"))
+        for name in sorted(files):
+            if not name.endswith(".py"):
+                continue
+            path = os.path.join(root, name)
+            with open(path, "r", encoding="utf-8") as fh, warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                tree = ast.parse(fh.read(), filename=path)
+            for node in ast.walk(tree):
+                if not (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id in TRANSLATION_FUNCTIONS
+                    and node.args
+                ):
+                    continue
+                arg = node.args[0]
+                if (
+                    isinstance(arg, ast.Call)
+                    and isinstance(arg.func, ast.Attribute)
+                    and arg.func.attr == "format"
+                    and isinstance(arg.func.value, ast.Constant)
+                    and isinstance(arg.func.value.value, str)
+                ):
+                    found.append(
+                        "{f}:{line}".format(f=os.path.relpath(path, package_dir), line=node.lineno)
+                    )
+    return found
+
+
 def extract_glade_strings(glade_path=GLADE_PATH):
     """[((msgctxt, msgid), "glade:<tag> <name>")] of every translatable="yes" element."""
     found = []
@@ -196,6 +230,11 @@ class TestZhHantTranslations(unittest.TestCase):
                     )
                 )
         self.assertEqual([], mismatched)
+
+    def test_no_format_inside_translation_call(self):
+        # `_("Drive {n}".format(n=1))` looks up "Drive 1" and is never translated;
+        # it must be `_("Drive {n}").format(n=1)`.
+        self.assertEqual([], find_format_inside_translation())
 
     def test_placeholder_helper(self):
         self.assertEqual(

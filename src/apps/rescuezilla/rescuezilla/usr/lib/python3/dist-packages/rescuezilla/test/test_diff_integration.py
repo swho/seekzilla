@@ -1353,6 +1353,12 @@ class DifferentialPartitionPreviewTest(unittest.TestCase):
 # ----------------------------------------------------------------------
 
 
+NO_INDEX_KEPT_TEXT = (
+    "No partition finished indexing, so no index was kept. To save only the changes, "
+    "click Build Index… again, or choose Full or New backup folder."
+)
+
+
 class _FakeWidget:
     def __init__(self, *args, **kwargs):
         self.kwargs = kwargs
@@ -2037,9 +2043,10 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         # A short note says what was kept, what was not, and how to continue.
         note = h._bhash_cancel_dialog
         self.assertEqual(note.kwargs["text"], "Index building was cancelled")
-        self.assertIn("Finished (index kept): none", note.secondary)
-        self.assertIn("Not finished: sda1", note.secondary)
-        self.assertIn("Continue Building Index…", note.secondary)
+        # Nothing was kept: the note must not promise Continue Building Index….
+        self.assertEqual(note.secondary, NO_INDEX_KEPT_TEXT)
+        self.assertNotIn("Continue Building Index", note.secondary)
+        self.assertEqual(h.bset_cards["/dev/sda"]["build_buttons"][self.base].text, "Build Index…")
         self.assertTrue(note.visible)
         h.next_tab(None)
         self.assertIn("Build Index…", self.errors[-1])

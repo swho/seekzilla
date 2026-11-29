@@ -1244,7 +1244,7 @@ def resolve_diff_base_dir(set_dir: str, base_dir=None):
     if not info["has_complete_full"]:
         return None, _(
             "Differential backup into {path} is not possible: {reason}. "
-            "Choose Full (new full point in this folder) or New Folder."
+            "Choose Full (new full point in this folder) or New backup folder."
         ).format(path=str(set_dir), reason=info["not_ready_reason"])
     if not base_dir:
         return info["latest_full_dir"], None
