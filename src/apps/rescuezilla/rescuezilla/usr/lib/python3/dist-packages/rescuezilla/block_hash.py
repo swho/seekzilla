@@ -7,6 +7,9 @@
 #   Modified 2026-11-28 (Community Fork): SeekZilla v2.2 cancellable,
 #   progress-reporting retroactive builder with bounded multi-core `.rzidx`
 #   frame decoding and inspect_base_dir_bhash_status() (GPL-3.0-or-later).
+#   Modified 2026-12-04 (Community Fork, v2.3.2): optional parallel CRC32
+#   verification and chunk hashing in StreamingBlockHashFeed (hash_workers);
+#   identical `.rzbhash` output (GPL-3.0-or-later).
 # ----------------------------------------------------------------------
 #   This program is free software: you can redistribute it and/or modify
 #   it under the terms of the GNU General Public License as published by
@@ -832,6 +835,15 @@ class ChunkSink:
     def on_chunk_end(self, chunk_idx: int) -> None:
         """All used blocks of the chunk were delivered."""
 
+    # v2.3.2: a sink that sets `defers_group_crc = True` receives every
+    # reseeded (independent) checksum group through on_group_crc() and
+    # verifies it itself (e.g. on a worker thread); the parser then skips its
+    # own inline CRC32. Running (non-reseeded) CRCs are always checked inline.
+    defers_group_crc = False
+
+    def on_group_crc(self, pieces: list, stored_crc: int, group_index: int) -> None:
+        """Data pieces of one checksum group and the CRC32 stored after it."""
+
 
 _ST_PROBE = 0
 _ST_HEADER = 1
@@ -839,6 +851,23 @@ _ST_BITMAP = 2
 _ST_DATA = 3
 _ST_DONE = 4
 _ST_PASSTHROUGH = 5
+
+
+def group_crc_mismatch_message(group_index: int, stored: int, calc: int) -> str:
+    return (
+        f"Partclone data CRC32 mismatch in checksum group {group_index}: "
+        f"stored 0x{stored:08x}, computed 0x{calc:08x}"
+    )
+
+
+def _verify_group_crc(pieces, stored: int, group_index: int) -> Optional[str]:
+    z = 0
+    for piece in pieces:
+        z = zlib.crc32(piece, z)
+    calc = (~z) & _MASK32
+    if calc != stored:
+        return group_crc_mismatch_message(group_index, stored, calc)
+    return None
 
 
 class PartcloneStreamParser:
@@ -878,6 +907,8 @@ class PartcloneStreamParser:
         self._data_done = 0
         self._chunk = -1
         self._chunk_left = 0
+        self._defer_crc = False
+        self._group_pieces: list = []
 
     @property
     def done(self) -> bool:
@@ -967,6 +998,12 @@ class PartcloneStreamParser:
     def _init_data_state(self) -> None:
         header = self.header
         self._cs_enabled = header.checksum_enabled
+        self._defer_crc = bool(
+            self._cs_enabled
+            and header.reseed_checksum
+            and getattr(self.sink, "defers_group_crc", False)
+        )
+        self._group_pieces = []
         self._data_total = self.used_blocks * header.block_size
         self._data_done = 0
         self._groups_done = 0
@@ -1026,7 +1063,10 @@ class PartcloneStreamParser:
                 raise PartcloneStreamError("Partclone data stream state inconsistency")
             piece = mv[pos : pos + take]
             if self._cs_enabled:
-                self._z = zlib.crc32(piece, self._z)
+                if self._defer_crc:
+                    self._group_pieces.append(piece)
+                else:
+                    self._z = zlib.crc32(piece, self._z)
                 self._group_done += take
             sink.on_chunk_data(piece)
             pos += take
@@ -1043,12 +1083,16 @@ class PartcloneStreamParser:
 
     def _check_group_crc(self) -> None:
         (stored,) = _U32.unpack(bytes(self._crc_buf))
-        calc = (~self._z) & _MASK32
-        if stored != calc:
-            raise PartcloneStreamError(
-                f"Partclone data CRC32 mismatch in checksum group {self._groups_done}: "
-                f"stored 0x{stored:08x}, computed 0x{calc:08x}"
-            )
+        if self._defer_crc:
+            pieces = self._group_pieces
+            self._group_pieces = []
+            self.sink.on_group_crc(pieces, stored, self._groups_done)
+        else:
+            calc = (~self._z) & _MASK32
+            if stored != calc:
+                raise PartcloneStreamError(
+                    group_crc_mismatch_message(self._groups_done, stored, calc)
+                )
         self._groups_done += 1
         self._crc_buf = bytearray()
         self._expect_crc = False
@@ -1081,13 +1125,33 @@ class StreamingBlockHashFeed(ChunkSink):
 
     Non-Partclone input (e.g. partclone.dd) turns the feed into a cheap no-op and
     `finish()` returns None. Corruption/truncation raises PartcloneStreamError.
+
+    `hash_workers > 1` (v2.3.2) moves the CPU work -- the CRC32 of every
+    reseeded checksum group and the SHA-256 of every chunk -- to a thread pool
+    (both release the GIL). The calling thread only parses; work produced by
+    one feed() call is one pool task, at most `2 * hash_workers` tasks are
+    pending. The digests are identical to the sequential mode; a CRC32 error
+    is raised by a later feed() or by finish() (always the first bad group in
+    stream order), so no index is ever produced for a corrupt stream. Call
+    close() if the feed is abandoned without finish().
     """
 
-    def __init__(self, chunk_size: int = DEFAULT_BHASH_CHUNK_SIZE):
+    def __init__(self, chunk_size: int = DEFAULT_BHASH_CHUNK_SIZE, hash_workers: int = 1):
         self._parser = PartcloneStreamParser(self, chunk_size)
         self._digests: Optional[bytearray] = None
         self._hasher = None
         self.unsupported_reason: Optional[str] = None
+        self.hash_workers = max(1, int(hash_workers or 1))
+        self._pool: Optional[concurrent.futures.ThreadPoolExecutor] = None
+        self._pending: collections.deque = collections.deque()
+        self._jobs: list = []
+        self._pieces: list = []
+        self._max_pending = 2 * self.hash_workers
+        if self.hash_workers > 1:
+            self.defers_group_crc = True
+            self._pool = concurrent.futures.ThreadPoolExecutor(
+                max_workers=self.hash_workers, thread_name_prefix="rzbhash-hash"
+            )
 
     @property
     def is_partclone(self) -> Optional[bool]:
@@ -1098,6 +1162,10 @@ class StreamingBlockHashFeed(ChunkSink):
         return self._parser
 
     def feed(self, data) -> None:
+        if self._pool is not None and not isinstance(data, bytes):
+            # Pieces are kept until a worker hashes them: never reference a
+            # caller buffer that may be reused.
+            data = bytes(data)
         try:
             self._parser.feed(data)
         except (PartcloneUnsupportedError, ChunkGeometryError) as exc:
@@ -1105,6 +1173,12 @@ class StreamingBlockHashFeed(ChunkSink):
             # an incompatible --bhash-chunk-size must never fail the backup.
             self.unsupported_reason = str(exc)
             self._parser.set_passthrough()
+            self._discard_pending()
+        except PartcloneStreamError:
+            # An earlier (deferred) CRC error wins over a later structural one.
+            self._drain()
+            raise
+        self._submit_jobs()
 
     def on_bitmap(self, parser: PartcloneStreamParser) -> None:
         self._digests = bytearray(parser.num_chunks * DIGEST_SIZE)
@@ -1113,18 +1187,99 @@ class StreamingBlockHashFeed(ChunkSink):
 
     def on_chunk_start(self, chunk_idx, bm_slice, used_count, n_blocks) -> None:
         self._hasher = new_chunk_hasher(n_blocks, bm_slice)
+        if self._pool is not None:
+            self._pieces = []
 
     def on_chunk_data(self, data) -> None:
-        self._hasher.update(data)
+        if self._pool is not None:
+            self._pieces.append(data)
+        else:
+            self._hasher.update(data)
 
     def on_chunk_end(self, chunk_idx) -> None:
+        if self._pool is not None:
+            self._jobs.append((0, chunk_idx, self._hasher, self._pieces))
+            self._pieces = []
+            self._hasher = None
+            return
         off = chunk_idx * DIGEST_SIZE
         self._digests[off : off + DIGEST_SIZE] = self._hasher.digest()
         self._hasher = None
 
+    def on_group_crc(self, pieces, stored_crc, group_index) -> None:
+        self._jobs.append((1, group_index, stored_crc, pieces))
+
+    # -- parallel helpers ------------------------------------------------
+
+    def _run_jobs(self, jobs) -> Optional[str]:
+        """Pool task: hash/verify one feed() call's work; first CRC error or None."""
+        error = None
+        digests = self._digests
+        for kind, index, arg, pieces in jobs:
+            if kind == 0:
+                for piece in pieces:
+                    arg.update(piece)
+                off = index * DIGEST_SIZE
+                digests[off : off + DIGEST_SIZE] = arg.digest()
+            elif error is None:
+                error = _verify_group_crc(pieces, arg, index)
+        return error
+
+    def _submit_jobs(self) -> None:
+        if self._pool is None or not self._jobs:
+            return
+        jobs = self._jobs
+        self._jobs = []
+        self._pending.append(self._pool.submit(self._run_jobs, jobs))
+        while len(self._pending) > self._max_pending:
+            self._raise_if_error(self._pending.popleft().result())
+
+    @staticmethod
+    def _raise_if_error(error: Optional[str]) -> None:
+        if error:
+            raise PartcloneStreamError(error)
+
+    def _drain(self) -> None:
+        """Wait for every pending task; raise the first CRC error in stream order."""
+        self._submit_jobs()
+        first = None
+        while self._pending:
+            error = self._pending.popleft().result()
+            if first is None and error:
+                first = error
+        self._raise_if_error(first)
+
+    def _discard_pending(self) -> None:
+        self._jobs = []
+        self._pieces = []
+        while self._pending:
+            fut = self._pending.popleft()
+            fut.cancel()
+            try:
+                fut.result()
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        """Stop the hashing pool (idempotent; finish() calls it)."""
+        pool = self._pool
+        self._pool = None
+        if pool is not None:
+            self._discard_pending()
+            pool.shutdown(wait=True, cancel_futures=True)
+
     def finish(self) -> Optional[BlockHashIndex]:
         p = self._parser
-        p.finish()
+        try:
+            if self._pool is not None:
+                self._drain()
+            p.finish()
+        except PartcloneStreamError:
+            if self._pool is not None:
+                self._drain()
+            raise
+        finally:
+            self.close()
         if not p.is_partclone:
             return None
         h = p.header

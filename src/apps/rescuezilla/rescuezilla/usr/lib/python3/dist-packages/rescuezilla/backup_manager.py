@@ -14,6 +14,13 @@
 #   generation during full backups, differential (rzdiff) backup mode with
 #   automatic full-backup fallback and Info-rzdiff-manifest.json
 #   (GPL-3.0-or-later).
+#   Modified 2026-12-04 (Community Fork, v2.3.2): a failed partition never
+#   stops the remaining partitions (loop extracted to _backup_partitions),
+#   exit status / signal names and likely causes in the summary, system
+#   diagnostics (dmesg, memory, PSI, process states) in clonezilla-img on
+#   failure or when no progress is made for several minutes, visible
+#   "what is happening now" status, no global sync for unmounted source
+#   partitions (GPL-3.0-or-later).
 # ----------------------------------------------------------------------
 #   This program is free software: you can redistribute it and/or modify
 #   it under the terms of the GNU General Public License as published by
@@ -40,6 +47,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import traceback
 from datetime import datetime
 from time import sleep
@@ -48,6 +56,14 @@ from typing import Any, Dict, List, Tuple
 
 from ui_manager import UiManager
 from logger import Logger
+from backup_diagnostics import (
+    PartcloneStderrRecorder,
+    ProgressWatchdog,
+    collect_system_diagnostics,
+    describe_exit_status,
+    exit_signal_number,
+    stall_seconds_from_env,
+)
 from parser.combined_drive_state import CombinedDriveState
 from parser.lvm import Lvm
 from parser.partclone import Partclone
@@ -263,6 +279,11 @@ class _BackupCancelledError(Exception):
 
 SEEKABLE_COMPRESSOR_STATS_PREFIX = "[seekable_compressor]"
 
+# v2.3.2: the read-only mount used to detect a Windows boot-reserved NTFS
+# partition does not need the destination drive's dirty data to be flushed;
+# wait at most this long for the (global) sync around that mount/umount.
+BOOT_RESERVED_CHECK_SYNC_SECONDS = 30
+
 
 def _is_listed_in_proc_mounts(path: str) -> bool:
     """True if `path` is a mountpoint in /proc/self/mounts (no stat(), so it also
@@ -305,6 +326,40 @@ def strip_seekable_compressor_stats(stderr_text: str) -> str:
         if not line.strip().startswith(SEEKABLE_COMPRESSOR_STATS_PREFIX)
     ]
     return "\n".join(kept).strip()
+
+
+def explain_exit_status(returncode) -> str:
+    """Plain-language likely cause for a failed pipeline process ("" if none)."""
+    sig = exit_signal_number(returncode)
+    if sig == signal.SIGKILL:
+        return _(
+            "It was forcibly stopped (SIGKILL) by the system or by another program. "
+            "The most common cause is that the computer ran out of memory. "
+            "The system messages and memory usage recorded at that moment are in the log file clonezilla-img."
+        )
+    if sig == signal.SIGPIPE:
+        return _(
+            "The next program in the chain stopped reading its output early; see the other programs' messages."
+        )
+    if sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        return _("It was asked to stop.")
+    if sig in (signal.SIGSEGV, signal.SIGBUS, signal.SIGABRT, signal.SIGILL, signal.SIGFPE):
+        return _("The program crashed.")
+    return ""
+
+
+def describe_pipeline_failure(named_returncodes) -> List[str]:
+    """One line per failed process: 'partclone: killed by SIGKILL (signal 9). <cause>'."""
+    lines = []
+    for name, rc in named_returncodes:
+        if rc is None or rc == 0:
+            continue
+        line = name + ": " + describe_exit_status(rc)
+        cause = explain_exit_status(rc)
+        if cause:
+            line += ". " + cause
+        lines.append(line)
+    return lines
 
 
 def spawn_backup_pipeline(
@@ -807,6 +862,9 @@ class BackupManager:
         self._single_backup_completed = False
         self.failed_partition_count = 0
         self.succeeded_partition_count = 0
+        # v2.3.2: [(partition_key, reason text)] for the final summary.
+        self.failed_partition_details = []
+        self._watchdog = None
 
     def _log(self, message: str):
         logger = self.logger
@@ -815,6 +873,103 @@ class BackupManager:
                 logger.write(message)
             except Exception:
                 print(message)
+
+    # ------------------------------------------------------------------
+    # v2.3.2: progress phases, stall watchdog, failure evidence
+    # ------------------------------------------------------------------
+
+    def _touch_progress(self, phase=None):
+        watchdog = self._watchdog
+        if watchdog is not None:
+            watchdog.touch(phase)
+
+    def _set_phase(self, message: str, show: bool = True):
+        """Record what the backup is doing now (watchdog) and show it in the GUI."""
+        self._touch_progress(message)
+        if show:
+            self.ui_manager.update_progress_status(message=message)
+
+    def _active_pids(self):
+        with self._proc_lock:
+            procs = list(self.proc.values())
+        pids = []
+        for p in procs:
+            pid = getattr(p, "pid", None)
+            if pid is not None and getattr(p, "returncode", None) is None:
+                pids.append(pid)
+        return pids
+
+    def _log_diagnostics(self, title: str, pids=()):
+        text = collect_system_diagnostics(title, pids=pids)
+        # Logger.write() hands the text to the kernel at once; no fsync here
+        # (Logger.flush() would block on a slow or stuck destination drive).
+        self._log("\n" + text)
+        return text
+
+    def _on_backup_stall(self, phase: str, idle_seconds: float):
+        minutes = max(1, int(idle_seconds // 60))
+        self._log(
+            "\nNo backup progress for "
+            + str(int(idle_seconds))
+            + " seconds. Current step: "
+            + (phase or "-")
+            + "\n"
+        )
+        self._log_diagnostics(
+            "no progress for " + str(int(idle_seconds)) + " s", pids=self._active_pids()
+        )
+        notice = _(
+            "No progress for {minutes} minutes. SeekZilla is still waiting for the step above to finish; "
+            "diagnostic information was written to the log file clonezilla-img."
+        ).format(minutes=minutes)
+        try:
+            self.ui_manager.update_progress_status(
+                message=((phase + "\n\n") if phase else "") + notice
+            )
+        except Exception:
+            pass
+
+    def _start_watchdog(self):
+        self._stop_watchdog()
+        self._watchdog = ProgressWatchdog(
+            self._on_backup_stall, stall_seconds=stall_seconds_from_env()
+        ).start()
+
+    def _stop_watchdog(self):
+        watchdog = self._watchdog
+        self._watchdog = None
+        if watchdog is not None:
+            watchdog.stop()
+
+    def _record_partition_failure(self, partition_key, reason_lines, pids=()):
+        """Summary + log text for a failed partition; diagnostics go to clonezilla-img."""
+        reason = "\n".join(reason_lines)
+        self.failed_partition_details.append((partition_key, reason))
+        self._log(
+            "Partition "
+            + partition_key
+            + " failed:\n"
+            + (reason or "(no exit status recorded)")
+            + "\n"
+        )
+        self._log_diagnostics("partition " + partition_key + " failed", pids=pids)
+        return reason
+
+    def _flush_destination_writes(self):
+        """Wait for the destination drive to receive all data, with a visible status."""
+        self._set_phase(
+            _(
+                "Writing the remaining data to the destination drive. "
+                "On a slow USB drive this can take several minutes..."
+            )
+        )
+        started = time.monotonic()
+        os.sync()
+        self._log(
+            "Flushed data to the destination drive in "
+            + "%.1f" % (time.monotonic() - started)
+            + " seconds.\n"
+        )
 
     def _log_compression_telemetry(
         self, partition_key: str, comp_rc, compression_stderr: str
@@ -842,6 +997,7 @@ class BackupManager:
         """
         if self.requested_stop:
             raise _BackupCancelledError()
+        self._touch_progress(short_description)
         if use_c_locale:
             env = Utility.get_env_C_locale()
         else:
@@ -1477,6 +1633,7 @@ class BackupManager:
         return to_return
 
     def do_backup(self):
+        self._start_watchdog()
         try:
             return self._do_backup_inner()
         except _BackupCancelledError:
@@ -1486,6 +1643,8 @@ class BackupManager:
                 message=_("User requested operation to stop."),
             )
             return False, _("User requested operation to stop.")
+        finally:
+            self._stop_watchdog()
 
     def _do_backup_inner(self):
         pp = pprint.PrettyPrinter(indent=4)
@@ -1493,6 +1652,7 @@ class BackupManager:
         self.at_least_one_non_fatal_error = False
         self.failed_partition_count = 0
         self.succeeded_partition_count = 0
+        self.failed_partition_details = []
         refusal = self._reset_rzdiff_state()
         if refusal:
             # Fail before anything is created (no mkdir, no Logger).
@@ -2549,6 +2709,89 @@ class BackupManager:
             self.partitions_to_backup[partition_key]["cumulative_bytes"] = total_size
             total_size += size
 
+        loop_result = self._backup_partitions(env=env, total_size=total_size)
+        if loop_result is not None:
+            return loop_result
+
+        if self.requested_stop:
+            self.ui_manager.completed_operation(
+                callable_fn=self.completed_backup,
+                succeeded=False,
+                message=_("User requested operation to stop."),
+            )
+            return False, _("User requested operation to stop.")
+
+        i += 1
+        sleep(1.0)
+
+        """
+            partclone_cmd_list = ["partclone", "--logfile", "/tmp/rescuezilla_logfile.txt", "--overwrite", "/dev/"]
+
+              if [ "$fs_p" != "dd" ]; then
+    cmd_partclone="partclone.${fs_p} $PARTCLONE_SAVE_OPT -L $partclone_img_info_tmp -c -s $source_dev --output - | $compress_prog_opt"
+  else
+    # Some parameters for partclone.dd are not required. Here "-c" is not provided by partclone.dd when saving.
+    cmd_partclone="partclone.${fs_p} $PARTCLONE_SAVE_OPT --buffer_size ${partclone_dd_bs} -L $partclone_img_info_tmp -s $source_dev --output - | $compress_prog_opt"
+  fi
+  case "$VOL_LIMIT" in
+    [1-9]*)
+       # $tgt_dir/${tgt_file}.${fs_pre}-img. is prefix, the last "." is necessary make the output file is like hda1.${fs_pre}-img.aa, hda1.${fs_pre}-img.ab. We do not add -d to make it like hda1.${fs_pre}-img.00, hda1.${fs_pre}-img.01, since it will confuse people that it looks like created by partimage (hda1.${fs_pre}-img.000, hda1.${fs_pre}-img.001)
+       cmd_partclone="${cmd_partclone} | split -a $split_suf_len -b ${VOL_LIMIT}MB - $tgt_dir/$(to_filename ${tgt_file}).${fs_pre}-img.${comp_suf}. 2> $split_error"
+       ;;
+    *)
+       cmd_partclone="${cmd_partclone} > $tgt_dir/$(to_filename ${tgt_file}).${fs_pre}-img.${comp_suf} 2> $split_error"
+       ;;
+  esac
+  echo "Run partclone: $cmd_partclone" | tee --append ${OCS_LOGFILE}
+  LC_ALL=C eval "(${cmd_partclone} && exit \${PIPESTATUS[0]})"
+
+
+            cmd_partimage = "partimage $DEFAULT_PARTIMAGE_SAVE_OPT $PARTIMAGE_SAVE_OPT -B gui=no save $source_dev stdout | $compress_prog_opt"
+            #case
+            #"$VOL_LIMIT" in
+            #[1 - 9] *)
+            # "$tgt_dir/${tgt_file}." is prefix, the last "." is necessary
+            # make the output file is like hda1.aa, hda1.ab.
+            # We do not add -d to make it like hda1.00, hda1.01, since it will confuse people that it looks like created by partimage (hda1.000, hda1.001)
+            cmd_partimage = "${cmd_partimage} | split -a $split_suf_len -b ${VOL_LIMIT}MB - $tgt_dir/${tgt_file}."
+            """
+
+        # Do checksum
+        # IMG_ID=$(LC_ALL=C sha512sum $img_dir/clonezilla-img | awk -F" " '{print $1}')" >> $img_dir/Info-img-id.txt
+
+        if not self.is_cloning:
+            # v2.3.2: wait for the destination drive HERE (worker thread, with a
+            # visible status) instead of inside the final umount, which runs on
+            # the GTK thread and froze the window for minutes on slow USB disks.
+            self._flush_destination_writes()
+
+        # SeekZilla differential backup: link this folder to its base image.
+        is_manifest_ok, manifest_message = self._finalize_rzdiff_manifest()
+        if not is_manifest_ok:
+            self.failed_partition_count += 1
+            self._add_summary(manifest_message + "\n")
+            self.ui_manager.completed_operation(
+                callable_fn=self.completed_backup,
+                succeeded=False,
+                message=manifest_message,
+            )
+            return False, manifest_message
+
+        self.ui_manager.completed_operation(
+            callable_fn=self.completed_backup, succeeded=True, message=""
+        )
+        return True, ""
+
+    def _backup_partitions(self, env, total_size):
+        """Save every selected partition in order (v2.3.2: extracted from _do_backup_inner).
+
+        A partition whose image fails is recorded (failed_partition_count,
+        failed_partition_details, summary) and the loop CONTINUES with the next
+        partition. Returns None when the loop ran to the end, or a
+        (False, message) tuple when the whole backup must stop (cancel, a
+        failing umount/mount check, a missing partclone; completed_operation was
+        already called).
+        """
         partition_number = 0
         for partition_key in self.partitions_to_backup.keys():
             if self.requested_stop:
@@ -2573,7 +2816,12 @@ class BackupManager:
                 num_partitions=len(self.partitions_to_backup),
             )
             self.ui_manager.update_progress_bar(fraction=total_progress_float)
-            is_unmounted, message = Utility.umount_warn_on_busy(partition_key)
+            self._set_phase(
+                _("Preparing to back up {partition}...").format(partition=partition_key)
+            )
+            is_unmounted, message = Utility.umount_warn_on_busy(
+                partition_key, skip_if_not_mounted=True
+            )
             if not is_unmounted:
                 self.logger.write(message)
                 with self.summary_message_lock:
@@ -2671,6 +2919,11 @@ class BackupManager:
                 continue
 
             if filesystem == "ntfs":
+                self._set_phase(
+                    _("Checking whether {partition} is a Windows boot partition...").format(
+                        partition=partition_key
+                    )
+                )
                 # Create Clonezilla's NTFS boot reserved partition "sda1.info"
                 tmp_mount = "/tmp/rescuezilla.ntfs.mount"
                 is_success, message, is_partition_windows_boot_reserved = (
@@ -2731,68 +2984,15 @@ class BackupManager:
             if partition_result is not None:
                 return partition_result
 
-        if self.requested_stop:
-            self.ui_manager.completed_operation(
-                callable_fn=self.completed_backup,
-                succeeded=False,
-                message=_("User requested operation to stop."),
+        if self.failed_partition_details:
+            names = ", ".join(key for key, _reason in self.failed_partition_details)
+            self._add_summary(
+                _(
+                    "{count} partition(s) could not be saved: {partitions}. The other partitions were saved."
+                ).format(count=len(self.failed_partition_details), partitions=names)
+                + "\n"
             )
-            return False, _("User requested operation to stop.")
-
-        i += 1
-        sleep(1.0)
-
-        """
-            partclone_cmd_list = ["partclone", "--logfile", "/tmp/rescuezilla_logfile.txt", "--overwrite", "/dev/"]
-
-              if [ "$fs_p" != "dd" ]; then
-    cmd_partclone="partclone.${fs_p} $PARTCLONE_SAVE_OPT -L $partclone_img_info_tmp -c -s $source_dev --output - | $compress_prog_opt"
-  else
-    # Some parameters for partclone.dd are not required. Here "-c" is not provided by partclone.dd when saving.
-    cmd_partclone="partclone.${fs_p} $PARTCLONE_SAVE_OPT --buffer_size ${partclone_dd_bs} -L $partclone_img_info_tmp -s $source_dev --output - | $compress_prog_opt"
-  fi
-  case "$VOL_LIMIT" in
-    [1-9]*)
-       # $tgt_dir/${tgt_file}.${fs_pre}-img. is prefix, the last "." is necessary make the output file is like hda1.${fs_pre}-img.aa, hda1.${fs_pre}-img.ab. We do not add -d to make it like hda1.${fs_pre}-img.00, hda1.${fs_pre}-img.01, since it will confuse people that it looks like created by partimage (hda1.${fs_pre}-img.000, hda1.${fs_pre}-img.001)
-       cmd_partclone="${cmd_partclone} | split -a $split_suf_len -b ${VOL_LIMIT}MB - $tgt_dir/$(to_filename ${tgt_file}).${fs_pre}-img.${comp_suf}. 2> $split_error"
-       ;;
-    *)
-       cmd_partclone="${cmd_partclone} > $tgt_dir/$(to_filename ${tgt_file}).${fs_pre}-img.${comp_suf} 2> $split_error"
-       ;;
-  esac
-  echo "Run partclone: $cmd_partclone" | tee --append ${OCS_LOGFILE}
-  LC_ALL=C eval "(${cmd_partclone} && exit \${PIPESTATUS[0]})"
-
-
-            cmd_partimage = "partimage $DEFAULT_PARTIMAGE_SAVE_OPT $PARTIMAGE_SAVE_OPT -B gui=no save $source_dev stdout | $compress_prog_opt"
-            #case
-            #"$VOL_LIMIT" in
-            #[1 - 9] *)
-            # "$tgt_dir/${tgt_file}." is prefix, the last "." is necessary
-            # make the output file is like hda1.aa, hda1.ab.
-            # We do not add -d to make it like hda1.00, hda1.01, since it will confuse people that it looks like created by partimage (hda1.000, hda1.001)
-            cmd_partimage = "${cmd_partimage} | split -a $split_suf_len -b ${VOL_LIMIT}MB - $tgt_dir/${tgt_file}."
-            """
-
-        # Do checksum
-        # IMG_ID=$(LC_ALL=C sha512sum $img_dir/clonezilla-img | awk -F" " '{print $1}')" >> $img_dir/Info-img-id.txt
-
-        # SeekZilla differential backup: link this folder to its base image.
-        is_manifest_ok, manifest_message = self._finalize_rzdiff_manifest()
-        if not is_manifest_ok:
-            self.failed_partition_count += 1
-            self._add_summary(manifest_message + "\n")
-            self.ui_manager.completed_operation(
-                callable_fn=self.completed_backup,
-                succeeded=False,
-                message=manifest_message,
-            )
-            return False, manifest_message
-
-        self.ui_manager.completed_operation(
-            callable_fn=self.completed_backup, succeeded=True, message=""
-        )
-        return True, ""
+        return None
 
     # ------------------------------------------------------------------
     # SeekZilla Phase 3: per-partition image (full / differential)
@@ -2852,8 +3052,15 @@ class BackupManager:
 
         On user cancel the partition's processes are terminated/reaped, then
         `on_cancel()` (partial-output cleanup) runs and _BackupCancelledError is raised.
+
+        v2.3.2: the returned text omits partclone's repeated progress lines
+        (PartcloneStderrRecorder); every line counts as progress for the stall
+        watchdog, and partclone status lines such as "Calculating bitmap...
+        Please wait..." are shown in the GUI (that step prints nothing else and
+        can take a long time on big btrfs filesystems).
         """
-        partclone_stderr = ""
+        recorder = PartcloneStderrRecorder()
+        self._set_phase(status_message, show=False)
         while True:
             if self.requested_stop:
                 self._terminate_and_wait_partition_procs(partition_key)
@@ -2863,8 +3070,13 @@ class BackupManager:
             if not output and p_partclone.poll() is not None:
                 break
             if output:
-                partclone_stderr += output
+                recorder.add(output)
+                self._touch_progress()
                 temp_dict = Partclone.parse_partclone_output(output)
+                if "status" in temp_dict.keys():
+                    self.ui_manager.update_progress_status(
+                        message=status_message + "\n\n" + output.strip()
+                    )
                 if "completed" in temp_dict.keys():
                     part_info = self.partitions_to_backup.get(partition_key, {})
                     total_progress_float = Utility.calculate_progress_ratio(
@@ -2881,7 +3093,7 @@ class BackupManager:
                     self.ui_manager.update_progress_status(
                         message=status_message + "\n\n" + output
                     )
-        return partclone_stderr
+        return recorder.text()
 
     def _try_diff_partition_backup(
         self,
@@ -3130,6 +3342,13 @@ class BackupManager:
 
         # Hard failure (partclone error, corrupt input, disk full ...).
         self.failed_partition_count += 1
+        reason_lines = describe_pipeline_failure(
+            [
+                ("partclone", p_partclone.returncode),
+                ("diff_writer", comp_rc),
+                ("split", split_rc),
+            ]
+        )
         partition_summary = (
             join_sentences(
                 _("<b>Failed to backup partition</b> {partition_name}").format(
@@ -3138,9 +3357,11 @@ class BackupManager:
                 _("(differential)"),
             )
             + "\n"
+            + "".join("  " + line + "\n" for line in reason_lines)
         )
         self._add_summary(partition_summary)
         self.at_least_one_non_fatal_error = True
+        self._record_partition_failure(partition_key, reason_lines)
         extra_info = (
             "\nThe command used internally was:\n\n"
             + flat_command_string
@@ -3383,11 +3604,27 @@ class BackupManager:
                 except Exception:
                     pass
             _rc = p_partclone.wait()
-            self._log("Partclone exit code: " + str(_rc))
+            self._log("Partclone exit code: " + str(_rc) + "\n")
 
             # Ensure compression (including atomic .rzidx/.rzbhash flush) and split finish cleanly
+            self._set_phase(
+                _(
+                    "Finishing {partition}: writing the last data and the index files to the destination drive..."
+                ).format(partition=partition_key)
+            )
             comp_rc = p_comp.wait()
             split_rc = p_split.wait()
+            self._log(
+                "Pipeline exit status ("
+                + partition_key
+                + "): partclone="
+                + describe_exit_status(_rc)
+                + "; compressor="
+                + describe_exit_status(comp_rc)
+                + "; split="
+                + describe_exit_status(split_rc)
+                + "\n"
+            )
 
             if self.requested_stop:
                 self._remove_partition_output_files(filepath, seekidx_path, bhash_path)
@@ -3419,15 +3656,32 @@ class BackupManager:
 
         if p_partclone.returncode != 0 or comp_rc != 0 or split_rc != 0:
             self.failed_partition_count += 1
+            reason_lines = describe_pipeline_failure(
+                [
+                    ("partclone", p_partclone.returncode),
+                    ("compressor", comp_rc),
+                    ("split", split_rc),
+                ]
+            )
             partition_summary = (
                 _("<b>Failed to backup partition</b> {partition_name}").format(
                     partition_name=partition_key
                 )
                 + "\n"
+                + "".join("  " + line + "\n" for line in reason_lines)
             )
             with self.summary_message_lock:
                 self.summary_message += partition_summary
             self.at_least_one_non_fatal_error = True
+            self._record_partition_failure(partition_key, reason_lines)
+            for stats_line in extract_seekable_compressor_stats(compression_stderr):
+                self._log(
+                    "Compression stats of the failed partition ("
+                    + partition_key
+                    + "): "
+                    + stats_line
+                    + "\n"
+                )
             extra_info = (
                 "\nThe command used internally was:\n\n"
                 + flat_command_string
@@ -3462,7 +3716,17 @@ class BackupManager:
                 summary_message=partition_summary + extra_info
             )
             # Delete failed partclone files (and any seek index / block-hash file)
+            self._set_phase(
+                _("Removing the incomplete image files of {partition}...").format(
+                    partition=partition_key
+                )
+            )
             self._remove_partition_output_files(filepath, seekidx_path, bhash_path)
+            self._log(
+                "Removed the incomplete image files of "
+                + partition_key
+                + "; continuing with the next partition.\n"
+            )
             if getattr(self, "diff_base_dir", None):
                 self.rzdiff_full_partitions.pop(short_device_node, None)
 
@@ -3529,7 +3793,7 @@ class BackupManager:
         is_windows_reserved = False
         if not os.path.exists(mount_point) and not os.path.isdir(mount_point):
             os.mkdir(mount_point, 0o755)
-        Utility.hack_sync_and_sleep()
+        Utility.hack_sync_and_sleep(max_sync_seconds=BOOT_RESERVED_CHECK_SYNC_SECONDS)
         process, flat_command_string, failed_message = Utility.run(
             "Mounting NTFS filesystem "
             + partition_key
@@ -3547,7 +3811,7 @@ class BackupManager:
             )
             # Again, not a fatal error so returning true
             return True, failed_message, is_windows_reserved
-        Utility.hack_sync_and_sleep()
+        Utility.hack_sync_and_sleep(max_sync_seconds=BOOT_RESERVED_CHECK_SYNC_SECONDS)
 
         boot_dir_path = os.path.join(mount_point, "Boot")
         bootmgr_path = os.path.join(mount_point, "bootmgr")
@@ -3560,7 +3824,9 @@ class BackupManager:
         ):
             is_windows_reserved = True
 
-        is_unmounted, message = Utility.umount_warn_on_busy(partition_key)
+        is_unmounted, message = Utility.umount_warn_on_busy(
+            partition_key, max_sync_seconds=BOOT_RESERVED_CHECK_SYNC_SECONDS
+        )
         if not is_unmounted:
             # Being unable to unmount the partition that was just mounted is considered fatal.
             self.logger.write(message)

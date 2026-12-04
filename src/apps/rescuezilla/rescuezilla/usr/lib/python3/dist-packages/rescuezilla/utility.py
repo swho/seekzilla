@@ -8,6 +8,9 @@
 #   frame size and --print-stats option (GPL-3.0-or-later).
 #   Modified 2026-11-28 (Community Fork): SeekZilla `.rzbhash` filename and
 #   --bhash-output option (GPL-3.0-or-later).
+#   Modified 2026-12-04 (Community Fork, v2.3.2): umount_warn_on_busy() skips
+#   the global sync when the target is not mounted; optional bounded sync
+#   wait in hack_sync_and_sleep() (GPL-3.0-or-later).
 # ----------------------------------------------------------------------
 #   This program is free software: you can redistribute it and/or modify
 #   it under the terms of the GNU General Public License as published by
@@ -708,7 +711,7 @@ class Utility:
 
     # HACK: avoid /tmp  in use
     @staticmethod
-    def hack_sync_and_sleep():
+    def hack_sync_and_sleep(max_sync_seconds=None):
         """
         Run a filesystem sync *and* suboptimally an arbitrary sleep.
 
@@ -721,20 +724,71 @@ class Utility:
         # FIXME: it is not guaranteed to provide sufficient wait time, and may provide too long a wait time
         # FIXME: it will also slow down operations such as eg, shutdown of the application
         sleep(0.5)
-        os.sync()
+        if max_sync_seconds is None:
+            os.sync()
+        else:
+            Utility.sync_with_timeout(max_sync_seconds)
         sleep(0.5)
 
     @staticmethod
-    def umount_warn_on_busy(mount_point, is_lazy_umount=False):
+    def sync_with_timeout(max_seconds) -> bool:
+        """Run a global sync() but wait at most `max_seconds` for it.
+
+        Returns True if the sync finished in time. sync() flushes EVERY
+        filesystem, including many GB of dirty pages headed for a slow USB
+        destination drive, so callers that only need the "give the kernel a
+        moment" effect must not be blocked by it for minutes. The sync keeps
+        running in a daemon thread if it is still busy.
+        """
+        done = threading.Event()
+
+        def _sync():
+            try:
+                os.sync()
+            finally:
+                done.set()
+
+        threading.Thread(target=_sync, name="sync", daemon=True).start()
+        return done.wait(max(0.0, float(max_seconds)))
+
+    @staticmethod
+    def is_mounted(mount_point) -> bool:
+        """True if findmnt lists `mount_point` (a device or a directory).
+
+        If findmnt cannot be run, assume it is mounted (the caller then does
+        the full sync + umount sequence as before).
+        """
+        try:
+            process = subprocess.run(
+                ["findmnt", "--raw", "--noheadings", "--output", "SOURCE", mount_point],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+        except Exception:
+            return True
+        return process.returncode == 0 or process.stdout.strip() != ""
+
+    @staticmethod
+    def umount_warn_on_busy(
+        mount_point, is_lazy_umount=False, skip_if_not_mounted=False, max_sync_seconds=None
+    ):
         if is_lazy_umount:
             umount_cmd = ["umount", "--lazy", mount_point]
         else:
             umount_cmd = ["umount", mount_point]
-        Utility.hack_sync_and_sleep()
+        if skip_if_not_mounted and not Utility.is_mounted(mount_point):
+            # Nothing to unmount (the normal case for a source partition): do
+            # not run the two global sync() calls, which would wait for all of
+            # the destination drive's dirty data (minutes on a slow USB disk).
+            return True, ""
+        Utility.hack_sync_and_sleep(max_sync_seconds=max_sync_seconds)
         umount_process, flat_command_string, umount_failed_message = Utility.run(
             "umount", umount_cmd, use_c_locale=False
         )
-        Utility.hack_sync_and_sleep()
+        Utility.hack_sync_and_sleep(max_sync_seconds=max_sync_seconds)
         # Cannot rely on umount return code, as it returns an error if there's nothing mounted and it's not possible
         # to distinguish the situation.
         findmnt_process, flat_command_string, failed_message = Utility.run(

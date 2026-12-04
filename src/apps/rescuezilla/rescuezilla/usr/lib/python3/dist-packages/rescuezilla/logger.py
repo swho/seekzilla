@@ -46,6 +46,12 @@ class Logger:
                 self.stdout.write(message)
             try:
                 self.file.write(message)
+                # SeekZilla v2.3.2: hand every message to the kernel at once.
+                # The text layer otherwise keeps up to 8 KiB in this process,
+                # so a stalled backup followed by a reboot loses exactly the
+                # lines that show where it stopped. (No fsync: that could
+                # block on a slow USB drive.)
+                self.file.flush()
             except Exception:
                 print("Could not write log message to file: " + message)
 

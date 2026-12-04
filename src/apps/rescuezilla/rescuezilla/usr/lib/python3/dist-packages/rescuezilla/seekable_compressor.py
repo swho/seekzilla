@@ -8,6 +8,8 @@
 #   Modified 2026-11-28 (Community Fork): native libzstd/libdeflate/zlib
 #   decompression helpers, reusable SeekableFrameWriter/SeekableSplitStream,
 #   and optional --bhash-output block-hash index (.rzbhash) generation.
+#   Modified 2026-12-04 (Community Fork, v2.3.2): --bhash-threads, the
+#   `.rzbhash` CRC32/SHA-256 work runs on a small thread pool.
 # ----------------------------------------------------------------------
 #   This program is free software: you can redistribute it and/or modify
 #   it under the terms of the GNU General Public License as published by
@@ -294,6 +296,13 @@ def default_worker_count(frame_size: int, fmt: str = "gzip", level: int = 6) -> 
         per_worker_budget = max(fs * 8, fs * 4 + cctx_bytes * 2)
         workers = min(workers, max(1, mem_avail // per_worker_budget))
     return max(1, int(workers))
+
+
+def default_bhash_threads(workers: int) -> int:
+    """Threads for `.rzbhash` CRC32 + SHA-256 work: a quarter of the compression
+    workers, 1..4 (4 keep up with >3 GB/s even without SHA-NI's ~2.5 GB/s per
+    core; 1 = the original single-thread inline mode)."""
+    return max(1, min(4, int(workers) // 4))
 
 
 def default_max_in_flight(workers: int, frame_size: int) -> int:
@@ -1211,6 +1220,7 @@ def compress_stream(
     stats: Optional[dict] = None,
     bhash_output_path: Optional[str] = None,
     bhash_chunk_size: Optional[int] = None,
+    bhash_threads: Optional[int] = None,
 ) -> Tuple[int, int, int]:
     """Compress stdin -> stdout in independent frames and write atomic .rzidx index.
 
@@ -1223,6 +1233,10 @@ def compress_stream(
     all frames are written cleanly, a Partclone v0002 stream produces an atomic
     `.rzbhash`; a non-Partclone stream (e.g. partclone.dd) produces none. Any
     Partclone CRC32/truncation error raises and no index file is written.
+    `bhash_threads=None` selects default_bhash_threads(workers): the CRC32 and
+    SHA-256 work of the block-hash index then runs on that many threads
+    (v2.3.2; one thread capped the whole backup at ~1.8 GB/s with SHA-NI and
+    ~0.76 GB/s without it). The `.rzbhash` bytes do not depend on it.
 
     Returns (frame_count, total_compressed_bytes, total_uncompressed_bytes).
     """
@@ -1242,8 +1256,16 @@ def compress_stream(
     feed_futs: collections.deque = collections.deque()
     if bhash_output_path:
         bh = _import_block_hash()
+        hash_threads = (
+            max(1, int(bhash_threads))
+            if bhash_threads
+            else default_bhash_threads(writer.workers)
+        )
+        if stats is not None:
+            stats["bhash_threads"] = hash_threads
         feed = bh.StreamingBlockHashFeed(
-            chunk_size=int(bhash_chunk_size or bh.DEFAULT_BHASH_CHUNK_SIZE)
+            chunk_size=int(bhash_chunk_size or bh.DEFAULT_BHASH_CHUNK_SIZE),
+            hash_workers=hash_threads,
         )
         feed_pool = ThreadPoolExecutor(max_workers=1)
 
@@ -1281,6 +1303,8 @@ def compress_stream(
     finally:
         if feed_pool is not None:
             feed_pool.shutdown(wait=True, cancel_futures=True)
+        if feed is not None:
+            feed.close()
 
 
 # ----------------------------------------------------------------------
@@ -1583,6 +1607,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         "(skipped cleanly for non-Partclone streams such as partclone.dd)",
     )
     parser.add_argument(
+        "--bhash-threads",
+        type=int,
+        default=None,
+        help="Threads for the --bhash-output CRC32/SHA-256 work "
+        "(default: a quarter of the compression threads, 1..4)",
+    )
+    parser.add_argument(
         "--bhash-chunk-size",
         type=int,
         default=1048576,
@@ -1615,6 +1646,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             stats=stats,
             bhash_output_path=args.bhash_output,
             bhash_chunk_size=args.bhash_chunk_size,
+            bhash_threads=args.bhash_threads,
         )
         if args.print_stats:
             elapsed = time.monotonic() - t0

@@ -2264,3 +2264,43 @@ msgstr "{first}{second}"
 #, python-brace-format
 msgid "{label}:"
 msgstr "{label}："
+
+# SeekZilla v2.3.2: failed partitions, stall diagnostics, progress phases
+msgid "It was forcibly stopped (SIGKILL) by the system or by another program. The most common cause is that the computer ran out of memory. The system messages and memory usage recorded at that moment are in the log file clonezilla-img."
+msgstr "它被系統或其他程式強制結束（SIGKILL）。最常見的原因是電腦的記憶體不足。當時記錄下來的系統訊息與記憶體用量，都在記錄檔 clonezilla-img 裡。"
+
+msgid "The next program in the chain stopped reading its output early; see the other programs' messages."
+msgstr "接收它輸出的下一個程式提早停止讀取；請參考其他程式的訊息。"
+
+msgid "It was asked to stop."
+msgstr "它收到了停止要求。"
+
+msgid "The program crashed."
+msgstr "程式當掉了。"
+
+#, python-brace-format
+msgid "No progress for {minutes} minutes. SeekZilla is still waiting for the step above to finish; diagnostic information was written to the log file clonezilla-img."
+msgstr "已經 {minutes} 分鐘沒有進度。SeekZilla 仍在等候上面這個步驟完成；診斷資訊已寫入記錄檔 clonezilla-img。"
+
+msgid "Writing the remaining data to the destination drive. On a slow USB drive this can take several minutes..."
+msgstr "正在把剩下的資料寫入目的地磁碟機。如果是速度較慢的 USB 磁碟，可能需要幾分鐘…"
+
+#, python-brace-format
+msgid "Preparing to back up {partition}..."
+msgstr "正在準備備份 {partition}…"
+
+#, python-brace-format
+msgid "Checking whether {partition} is a Windows boot partition..."
+msgstr "正在檢查 {partition} 是否為 Windows 開機分割區…"
+
+#, python-brace-format
+msgid "{count} partition(s) could not be saved: {partitions}. The other partitions were saved."
+msgstr "有 {count} 個分割區無法儲存：{partitions}。其他分割區已儲存。"
+
+#, python-brace-format
+msgid "Finishing {partition}: writing the last data and the index files to the destination drive..."
+msgstr "正在完成 {partition}：把最後的資料與索引檔寫入目的地磁碟機…"
+
+#, python-brace-format
+msgid "Removing the incomplete image files of {partition}..."
+msgstr "正在刪除 {partition} 未完成的映像檔…"
