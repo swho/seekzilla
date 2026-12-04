@@ -63,8 +63,15 @@ if m:
 with open(src, "rb") as fh:
     data = fh.read()
 for i in range(3):
+    err.write("\n")
+    err.write(" " * 80 + "\n")
     err.write("Elapsed: 00:00:0%d, Remaining: 00:00:00, Completed: %d.00%%, Rate:  22.05GB/min,\n" % (i, 33 * (i + 1)))
-    err.write("Current block:  1, Total block:  2, Complete: %d.00%%\n" % (33 * (i + 1)))
+    err.write("\n")
+    err.write(" " * 80 + "\n")
+    err.write("Current block:  1, Total block:  2, Complete: %d.00%%\x1b[A\n" % (33 * (i + 1)))
+    err.flush()
+    if "TICK" in src:
+        time.sleep(0.15)
 sys.stdout.buffer.write(data)
 sys.stdout.buffer.flush()
 err.write("Total Time: 00:00:01, Ave. Rate:  22.05GB/min, 100.00% completed!\n")
@@ -280,6 +287,55 @@ class PartitionLoopAfterSigkillTest(unittest.TestCase):
         self.assertEqual(bm.succeeded_partition_count, 2)
         self.assertNotIn("could not be saved", bm.summary_message)
 
+    def test_all_failed_omits_other_partitions_saved(self):
+        # A5: when every partition fails, do not say "The other partitions were saved."
+        bm, total = self._make_bm(["p1KILLME"])
+        self.assertIsNone(bm._backup_partitions(env=Utility.get_env_C_locale(), total_size=total))
+        self.assertEqual(bm.failed_partition_count, 1)
+        self.assertEqual(bm.succeeded_partition_count, 0)
+        self.assertIn("1 partition(s) could not be saved", bm.summary_message)
+        self.assertNotIn("The other partitions were saved", bm.summary_message)
+
+    def test_watchdog_not_triggered_when_progress_keeps_arriving(self):
+        # M12: steady partclone progress resets the watchdog, so no stall is reported
+        # even when total elapsed time exceeds RESCUEZILLA_STALL_SECONDS.
+        bm, total = self._make_bm(["p1TICK"])
+        with mock.patch.dict(os.environ, {"RESCUEZILLA_STALL_SECONDS": "0.35"}):
+            bm._start_watchdog()
+            try:
+                self.assertIsNone(
+                    bm._backup_partitions(env=Utility.get_env_C_locale(), total_size=total)
+                )
+            finally:
+                bm._stop_watchdog()
+        self.assertNotIn("No backup progress for", bm.logger.text())
+        self.assertEqual(bm.succeeded_partition_count, 1)
+
+    def test_do_backup_stops_watchdog_on_exception(self):
+        # M3: do_backup() must stop the watchdog in finally even on unexpected error.
+        bm, _total = self._make_bm(["p1"])
+        with mock.patch.object(bm, "_do_backup_inner", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                bm.do_backup()
+        self.assertIsNone(bm._watchdog)
+        alive = [t for t in threading.enumerate() if t.name == "seekzilla-watchdog"]
+        self.assertEqual(alive, [])
+
+    def test_flush_destination_writes_wiring(self):
+        # M8: _do_backup_inner flushes destination writes when not cloning, skips when cloning.
+        with open(backup_manager.__file__, encoding="utf-8") as fh:
+            src = fh.read()
+        inner = src[src.index("    def _do_backup_inner(") :]
+        inner = inner[: inner.index("\n    def ", 10)]
+        self.assertIn("if not self.is_cloning:", inner)
+        self.assertIn("self._flush_destination_writes()", inner)
+        # Also test _flush_destination_writes itself calls os.sync and logs elapsed time.
+        bm, _total = self._make_bm(["p1"])
+        with mock.patch("backup_manager.os.sync") as sync_mock:
+            bm._flush_destination_writes()
+        sync_mock.assert_called_once()
+        self.assertIn("Flushed data to the destination drive in", bm.logger.text())
+
     def test_watchdog_reports_silent_partclone(self):
         # partclone prints nothing for 1.5 s (like partclone.btrfs computing its
         # bitmap): with a 0.3 s stall limit the watchdog must log diagnostics
@@ -343,12 +399,54 @@ class PartcloneStderrRecorderTest(unittest.TestCase):
         self.assertTrue(text.rstrip().endswith("to the image (-)"))
         self.assertIn("[10798 progress lines omitted]", text)
 
+    def test_real_partclone_format_with_blank_and_space_lines(self):
+        # S1: real partclone emits blank lines, 80-space clearing lines, \r, and
+        # \x1b[A between progress updates; header lines must be preserved and
+        # progress lines must actually collapse.
+        r = bd.PartcloneStderrRecorder()
+        r.add("Partclone v0.3.47 http://partclone.org\n")
+        r.add("Starting to clone device (/dev/nvme0n1p2) to image (-)\n")
+        r.add("Reading Super Block\n")
+        r.add("Calculating bitmap... Please wait... \n")
+        r.add("\n")
+        r.add(" " * 80 + "\n")
+        r.add("Elapsed: 00:00:01, Remaining: 00:01:39, Completed:   1.00%\n")
+        r.add(" " * 80 + "\n")
+        r.add("Elapsed: 00:00:01, Remaining: 00:00:00, Completed: 100.00%\n")
+        r.add("Total Time: 00:00:01, 100.00% completed!\n")
+        r.add("done!\n")
+        r.add("File system:  NTFS\n")
+        r.add("Device size:  801.4 GB = 195663871 Blocks\n")
+        r.add("Space in use: 657.7 GB = 160571843 Blocks\n")
+        r.add("Free Space:   143.7 GB = 35092028 Blocks\n")
+        r.add("Block size:   4096 Byte\n")
+        for i in range(1000):
+            r.add("\n")
+            r.add(" " * 80 + "\n")
+            r.add("\rElapsed: 00:%02d:00, Remaining: 00:00:00, Completed: 50.00%%,\n" % (i % 60))
+            r.add("\n")
+            r.add(" " * 80 + "\n")
+            r.add("Current block:  %d, Total block:  195663871, Complete: 50.00%%\x1b[A\n" % i)
+        r.add("Syncing... OK!\n")
+        r.add("Partclone successfully cloned the device (/dev/nvme0n1p2) to the image (-)\n")
+        text = r.text()
+        self.assertGreater(r.dropped_progress_lines, 1900)
+        self.assertIn("Partclone v0.3.47", text)
+        self.assertIn("Calculating bitmap", text)
+        self.assertIn("Device size:  801.4 GB", text)
+        self.assertIn("Current block:  999,", text)
+        self.assertNotIn("Current block:  998,", text)
+        self.assertNotIn("\x1b[A", text)
+        self.assertTrue(text.rstrip().endswith("to the image (-)"))
+
     def test_other_lines_are_bounded(self):
         r = bd.PartcloneStderrRecorder(max_lines=50)
         for i in range(500):
             r.add("message %d\n" % i)
-        self.assertEqual(r.text().count("\n"), 50)
-        self.assertIn("message 499", r.text())
+        text = r.text()
+        self.assertEqual(text.count("\n"), 50)
+        self.assertIn("message 0\n", text)
+        self.assertIn("message 499\n", text)
 
 
 class ProgressWatchdogTest(unittest.TestCase):
@@ -421,6 +519,44 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertIn("timed out", text)
         self.assertIn("<free not found>", text)
 
+    def test_d_state_process_skips_cmdline(self):
+        # S2: reading /proc/<pid>/cmdline on a D-state process acquires mmap_lock
+        # and can block indefinitely; _proc_state must skip cmdline for state D.
+        def fake_read(path, limit=65536):
+            if path == "/proc/99999/stat":
+                return "99999 (partclone.ntfs) D 1 2 3"
+            if path == "/proc/99999/status":
+                return "Name:\tpartclone.ntfs\nVmRSS:\t   51200 kB\nVmHWM:\t   52000 kB\n"
+            if path == "/proc/99999/wchan":
+                return "blk_mq_get_tag"
+            if path == "/proc/99999/stack":
+                return "[<0>] blk_mq_get_tag+0x1/0x2\n"
+            if path == "/proc/99999/cmdline":
+                raise AssertionError("must not read cmdline for D-state process")
+            return "<unreadable>"
+
+        with mock.patch.object(bd, "_read_text", side_effect=fake_read):
+            out = bd._proc_state(99999)
+        self.assertIn("state=D", out)
+        self.assertIn("wchan=blk_mq_get_tag", out)
+        self.assertIn("<skipped: D state>", out)
+        self.assertIn("blk_mq_get_tag+0x1/0x2", out)
+
+    def test_collect_with_timeout_does_not_hang(self):
+        # S2: if diagnostics collection stalls, the backup worker must continue
+        # within the timeout and log a timeout note.
+        release = threading.Event()
+        with mock.patch.object(
+            bd, "collect_system_diagnostics", side_effect=lambda *a, **kw: release.wait(10) and ""
+        ):
+            t0 = time.monotonic()
+            out = bd.collect_system_diagnostics_with_timeout("hung", timeout=0.2)
+            elapsed = time.monotonic() - t0
+        release.set()
+        self.assertLess(elapsed, 2.0)
+        self.assertIn("timed out after 0.2s", out)
+        self.assertIn("continuing backup", out)
+
 
 class LoggerFlushTest(unittest.TestCase):
     def test_every_write_reaches_the_file(self):
@@ -444,6 +580,20 @@ class LoggerFlushTest(unittest.TestCase):
 
 
 class UmountSyncTest(unittest.TestCase):
+    def test_is_mounted_states_and_errors(self):
+        # M1 & M11: direct unit tests for Utility.is_mounted().
+        cp = subprocess.CompletedProcess
+        with mock.patch("utility.subprocess.run", return_value=cp([], 0, stdout="/dev/sda1\n", stderr="")):
+            self.assertTrue(Utility.is_mounted("/dev/sda1"))
+        with mock.patch("utility.subprocess.run", return_value=cp([], 1, stdout="", stderr="")):
+            self.assertFalse(Utility.is_mounted("/dev/sda1"))
+        with mock.patch("utility.subprocess.run", return_value=cp([], 1, stdout="/dev/sda1\n", stderr="")):
+            self.assertTrue(Utility.is_mounted("/dev/sda1"))
+        with mock.patch("utility.subprocess.run", side_effect=FileNotFoundError("findmnt")):
+            self.assertTrue(Utility.is_mounted("/dev/sda1"))
+        with mock.patch("utility.subprocess.run", side_effect=subprocess.TimeoutExpired(["findmnt"], 30)):
+            self.assertTrue(Utility.is_mounted("/dev/sda1"))
+
     def test_not_mounted_source_skips_global_sync(self):
         with (
             mock.patch.object(Utility, "is_mounted", return_value=False),

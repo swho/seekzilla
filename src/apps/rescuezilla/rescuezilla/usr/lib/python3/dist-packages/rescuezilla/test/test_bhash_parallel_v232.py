@@ -101,6 +101,18 @@ class ParallelFeedTest(unittest.TestCase):
         self.assertIn("checksum group 3", msgs[0])
         self.assertEqual(msgs[0], msgs[1])
 
+    def test_crc_error_across_batches_reports_first_group(self):
+        # M6: corrupt two groups in separate feed() calls (step == group size)
+        # so they land in distinct worker tasks; group 1 must still be reported first.
+        img, _b, _tb = self._img(seed=11)
+        start = self._first_data_offset(img)
+        group = 64 * 4096 + 4
+        bad = flip(flip(img, start + 1 * group + 17), start + 10 * group + 23)
+        for workers in (2, 4):
+            with self.subTest(workers=workers), self.assertRaises(bh.PartcloneStreamError) as cm:
+                feed_with(bad, group, MiB, workers)
+            self.assertIn("checksum group 1", str(cm.exception))
+
     def test_crc_error_in_last_group_raised_by_finish(self):
         img, _b, _tb = self._img(seed=6)
         bad = flip(img, len(img) - 10)  # inside the last data group
@@ -189,6 +201,41 @@ class CompressorBhashThreadsTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 1)
             self.assertIn(b"CRC32 mismatch", proc.stderr)
             self.assertFalse(os.path.exists(bhp))
+
+    def test_bhash_threads_option_honored(self):
+        # M14: verify compress_stream actually wires bhash_threads into stats and
+        # StreamingBlockHashFeed(hash_workers=...).
+        import io
+        from unittest import mock
+
+        rng = random.Random(42)
+        tb = 100
+        blocks = rand_blocks(rng, [i for i in range(tb) if i % 2 == 0], 4096)
+        img = build_ptcl(blocks, tb, 4096, bpcs=64, fs=b"EXTFS")
+        seen_workers = []
+        orig_feed = bh.StreamingBlockHashFeed
+
+        def spy_feed(*args, **kwargs):
+            seen_workers.append(kwargs.get("hash_workers"))
+            return orig_feed(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as td:
+            bhp = os.path.join(td, "t.rzbhash")
+            stats = {}
+            with mock.patch.object(bh, "StreamingBlockHashFeed", side_effect=spy_feed):
+                sc.compress_stream(
+                    io.BytesIO(img),
+                    io.BytesIO(),
+                    fmt="zstd",
+                    level=1,
+                    frame_size=65536,
+                    threads=2,
+                    stats=stats,
+                    bhash_output_path=bhp,
+                    bhash_threads=3,
+                )
+            self.assertEqual(stats.get("bhash_threads"), 3)
+            self.assertEqual(seen_workers, [3])
 
 
 if __name__ == "__main__":

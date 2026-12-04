@@ -2298,6 +2298,10 @@ msgid "{count} partition(s) could not be saved: {partitions}. The other partitio
 msgstr "有 {count} 個分割區無法儲存：{partitions}。其他分割區已儲存。"
 
 #, python-brace-format
+msgid "{count} partition(s) could not be saved: {partitions}."
+msgstr "有 {count} 個分割區無法儲存：{partitions}。"
+
+#, python-brace-format
 msgid "Finishing {partition}: writing the last data and the index files to the destination drive..."
 msgstr "正在完成 {partition}：把最後的資料與索引檔寫入目的地磁碟機…"
 

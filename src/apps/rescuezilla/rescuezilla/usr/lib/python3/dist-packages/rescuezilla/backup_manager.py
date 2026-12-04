@@ -59,7 +59,7 @@ from logger import Logger
 from backup_diagnostics import (
     PartcloneStderrRecorder,
     ProgressWatchdog,
-    collect_system_diagnostics,
+    collect_system_diagnostics_with_timeout,
     describe_exit_status,
     exit_signal_number,
     stall_seconds_from_env,
@@ -899,8 +899,10 @@ class BackupManager:
                 pids.append(pid)
         return pids
 
-    def _log_diagnostics(self, title: str, pids=()):
-        text = collect_system_diagnostics(title, pids=pids)
+    def _log_diagnostics(self, title: str, pids=(), timeout: float = 15.0):
+        text = collect_system_diagnostics_with_timeout(
+            title, pids=pids, timeout=timeout
+        )
         # Logger.write() hands the text to the kernel at once; no fsync here
         # (Logger.flush() would block on a slow or stuck destination drive).
         self._log("\n" + text)
@@ -2986,12 +2988,20 @@ class BackupManager:
 
         if self.failed_partition_details:
             names = ", ".join(key for key, _reason in self.failed_partition_details)
-            self._add_summary(
-                _(
-                    "{count} partition(s) could not be saved: {partitions}. The other partitions were saved."
-                ).format(count=len(self.failed_partition_details), partitions=names)
-                + "\n"
-            )
+            if self.succeeded_partition_count > 0:
+                self._add_summary(
+                    _(
+                        "{count} partition(s) could not be saved: {partitions}. The other partitions were saved."
+                    ).format(count=len(self.failed_partition_details), partitions=names)
+                    + "\n"
+                )
+            else:
+                self._add_summary(
+                    _(
+                        "{count} partition(s) could not be saved: {partitions}."
+                    ).format(count=len(self.failed_partition_details), partitions=names)
+                    + "\n"
+                )
         return None
 
     # ------------------------------------------------------------------

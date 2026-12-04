@@ -90,6 +90,7 @@ def describe_exit_status(returncode) -> str:
 # ----------------------------------------------------------------------
 
 _PROGRESS_LINE_RE = re.compile(r"^\s*(Elapsed:|Current block:|current block:)")
+_ANSI_CSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 class PartcloneStderrRecorder:
@@ -97,12 +98,18 @@ class PartcloneStderrRecorder:
 
     v2.3 kept the whole stderr (~1 MB for a 650 GB partition: 5400 progress
     lines) in memory, in the error dialog and in the batch summary. This keeps
-    every other line (bounded to `max_lines`) plus only the most recent run
-    of progress lines (at most `progress_tail`).
+    the first `head_lines` lines (header, device size, bitmap stage), every
+    other non-blank line (bounded to `max_lines` total), and only the most
+    recent run of progress lines (at most `progress_tail`).
     """
 
-    def __init__(self, max_lines: int = 400, progress_tail: int = 2):
-        self._lines: collections.deque = collections.deque(maxlen=max_lines)
+    def __init__(self, max_lines: int = 400, progress_tail: int = 2, head_lines: int = 50):
+        max_lines = max(1, int(max_lines))
+        self._head_limit = min(max(0, int(head_lines)), max_lines // 2)
+        tail_limit = max(1, max_lines - self._head_limit)
+        self._head: List[str] = []
+        self._head_full = self._head_limit == 0
+        self._tail: collections.deque = collections.deque(maxlen=tail_limit)
         self._progress_tail = max(0, int(progress_tail))
         self._trailing_progress = 0
         self.dropped_progress_lines = 0
@@ -112,23 +119,32 @@ class PartcloneStderrRecorder:
         if not line:
             return
         self.total_lines += 1
-        if _PROGRESS_LINE_RE.match(line):
+        # Real partclone emits blank lines, 80-space clearing lines, \r, and
+        # ANSI cursor-up (\x1b[A) between progress updates; ignore whitespace-only
+        # lines without breaking the trailing-progress run.
+        cleaned = _ANSI_CSI_RE.sub("", line).replace("\r", "")
+        if not cleaned.strip():
+            return
+        buf = self._tail if self._head_full else self._head
+        if _PROGRESS_LINE_RE.match(cleaned):
             if self._trailing_progress >= self._progress_tail:
                 if self._progress_tail == 0:
                     self.dropped_progress_lines += 1
                     return
                 # drop the oldest progress line of the trailing run
-                del self._lines[len(self._lines) - self._trailing_progress]
+                del buf[len(buf) - self._trailing_progress]
                 self.dropped_progress_lines += 1
                 self._trailing_progress -= 1
-            self._lines.append(line)
+            buf.append(cleaned)
             self._trailing_progress += 1
         else:
-            self._lines.append(line)
+            buf.append(cleaned)
             self._trailing_progress = 0
+            if not self._head_full and len(self._head) >= self._head_limit:
+                self._head_full = True
 
     def text(self) -> str:
-        body = "".join(self._lines)
+        body = "".join(self._head) + "".join(self._tail)
         if self.dropped_progress_lines:
             body = (
                 "[%d progress lines omitted]\n" % self.dropped_progress_lines
@@ -226,7 +242,12 @@ def _proc_state(pid: int) -> str:
     rss = re.search(r"^VmRSS:\s*(.*)$", status, re.MULTILINE)
     hwm = re.search(r"^VmHWM:\s*(.*)$", status, re.MULTILINE)
     wchan = _read_text("/proc/%d/wchan" % pid, 256).strip()
-    cmdline = _read_text("/proc/%d/cmdline" % pid, 1024).replace("\0", " ").strip()
+    # Reading /proc/<pid>/cmdline acquires the target's mmap_lock, which can
+    # block indefinitely when the process is in uninterruptible sleep (D).
+    if state == "D":
+        cmdline = "<skipped: D state>"
+    else:
+        cmdline = _read_text("/proc/%d/cmdline" % pid, 1024).replace("\0", " ").strip()
     lines = [
         "pid %d (%s) state=%s wchan=%s VmRSS=%s VmHWM=%s"
         % (
@@ -328,6 +349,40 @@ def collect_system_diagnostics(
         parts.append("<diagnostics failed>\n" + traceback.format_exc())
     parts.append("===== end of diagnostics =====")
     return "\n".join(parts) + "\n"
+
+
+def collect_system_diagnostics_with_timeout(
+    title: str,
+    pids: Iterable[int] = (),
+    include_threads: bool = True,
+    run=subprocess.run,
+    timeout: float = 15.0,
+) -> str:
+    """Run `collect_system_diagnostics` in a daemon thread with a hard timeout.
+
+    Ensures a hung /proc read or kernel call can never stall the backup worker
+    thread when recording a partition failure.
+    """
+    result: List[str] = []
+
+    def _worker() -> None:
+        result.append(
+            collect_system_diagnostics(
+                title, pids=pids, include_threads=include_threads, run=run
+            )
+        )
+
+    t = threading.Thread(target=_worker, name="seekzilla-diag", daemon=True)
+    t.start()
+    t.join(max(0.0, float(timeout)))
+    if result:
+        return result[0]
+    return (
+        "===== SeekZilla diagnostics: %s (%s) =====\n"
+        "<diagnostics collection timed out after %.1fs; continuing backup>\n"
+        "===== end of diagnostics =====\n"
+        % (title, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), float(timeout))
+    )
 
 
 # ----------------------------------------------------------------------
