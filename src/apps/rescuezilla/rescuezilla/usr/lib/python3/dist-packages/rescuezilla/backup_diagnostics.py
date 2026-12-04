@@ -110,7 +110,7 @@ class PartcloneStderrRecorder:
         self._head: List[str] = []
         self._head_full = self._head_limit == 0
         self._tail: collections.deque = collections.deque(maxlen=tail_limit)
-        self._progress_tail = max(0, int(progress_tail))
+        self._progress_tail = min(max(0, int(progress_tail)), tail_limit)
         self._trailing_progress = 0
         self.dropped_progress_lines = 0
         self.total_lines = 0
@@ -132,16 +132,19 @@ class PartcloneStderrRecorder:
                     self.dropped_progress_lines += 1
                     return
                 # drop the oldest progress line of the trailing run
-                del buf[len(buf) - self._trailing_progress]
+                idx = len(buf) - self._trailing_progress
+                if 0 <= idx < len(buf):
+                    del buf[idx]
                 self.dropped_progress_lines += 1
-                self._trailing_progress -= 1
+                self._trailing_progress = max(0, self._trailing_progress - 1)
             buf.append(cleaned)
-            self._trailing_progress += 1
+            self._trailing_progress = min(len(buf), self._trailing_progress + 1)
         else:
             buf.append(cleaned)
             self._trailing_progress = 0
-            if not self._head_full and len(self._head) >= self._head_limit:
-                self._head_full = True
+        if not self._head_full and len(self._head) >= self._head_limit:
+            self._head_full = True
+            self._trailing_progress = 0
 
     def text(self) -> str:
         body = "".join(self._head) + "".join(self._tail)

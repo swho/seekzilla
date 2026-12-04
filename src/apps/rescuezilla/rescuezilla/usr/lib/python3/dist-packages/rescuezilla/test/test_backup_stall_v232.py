@@ -448,6 +448,42 @@ class PartcloneStderrRecorderTest(unittest.TestCase):
         self.assertIn("message 0\n", text)
         self.assertIn("message 499\n", text)
 
+    def test_small_max_lines_and_progress_tail_boundaries(self):
+        # Review #2: progress_tail > tail_limit (e.g. max_lines=1, progress_tail=3)
+        # must never raise IndexError and must keep the latest progress line.
+        r = bd.PartcloneStderrRecorder(max_lines=1, progress_tail=3)
+        for i in range(6):
+            r.add("Current block: %d, Total block: 10, Complete: 50.00%%\n" % i)
+        text = r.text()
+        self.assertIn("Current block: 5,", text)
+        self.assertNotIn("Current block: 4,", text)
+        self.assertEqual(r.dropped_progress_lines, 5)
+
+        # progress_tail=0 drops all progress lines while preserving non-progress lines.
+        r0 = bd.PartcloneStderrRecorder(max_lines=10, progress_tail=0)
+        r0.add("Partclone v0.3.47\n")
+        for i in range(5):
+            r0.add("Elapsed: 00:00:0%d, Remaining: 00:00:00, Completed: 50.00%%\n" % i)
+        r0.add("Syncing... OK!\n")
+        t0 = r0.text()
+        self.assertEqual(r0.dropped_progress_lines, 5)
+        self.assertIn("Partclone v0.3.47", t0)
+        self.assertIn("Syncing... OK!", t0)
+        self.assertNotIn("Elapsed:", t0)
+
+        # head_lines filled by progress lines must transition cleanly to _tail.
+        rh = bd.PartcloneStderrRecorder(max_lines=6, progress_tail=2, head_lines=2)
+        rh.add("header 0\n")
+        rh.add("Current block: 0, Total block: 10, Complete: 10.00%%\n")
+        rh.add("Current block: 1, Total block: 10, Complete: 20.00%%\n")
+        rh.add("Current block: 2, Total block: 10, Complete: 30.00%%\n")
+        rh.add("Current block: 3, Total block: 10, Complete: 40.00%%\n")
+        rh.add("done\n")
+        th = rh.text()
+        self.assertIn("header 0\n", th)
+        self.assertIn("Current block: 3,", th)
+        self.assertTrue(th.rstrip().endswith("done"))
+
 
 class ProgressWatchdogTest(unittest.TestCase):
     def test_fake_clock(self):
