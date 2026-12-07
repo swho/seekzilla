@@ -716,3 +716,145 @@ def install_summary_status_icons(builder) -> Dict[str, StatusIconWidget]:
                 pass
         badges[mode_key] = badge
     return badges
+
+
+def _draw_branch_bus(
+    ctx,
+    width: float,
+    height: float,
+    full_x: float,
+    child_xs: List[float],
+    active_index: Optional[int] = None,
+    active_color: Tuple[float, float, float] = (0.02, 0.59, 0.41),
+) -> None:
+    """Draw orthogonal 1-hop bus lines from top Full card to Diff cards below (no Diff->Diff)."""
+    if not child_xs or width <= 2 or height <= 4:
+        return
+    h = float(height)
+    bus_y = max(4.0, min(8.5, h * 0.42))
+    tip_y = h - 1.0
+    head_y = max(bus_y + 2.0, h - 5.5)
+
+    def _draw_arrowhead(cx: float, rgb: Tuple[float, float, float]) -> None:
+        ctx.new_path()
+        ctx.move_to(cx - 3.6, head_y)
+        ctx.line_to(cx + 3.6, head_y)
+        ctx.line_to(cx, tip_y)
+        ctx.close_path()
+        ctx.set_source_rgb(*rgb)
+        ctx.fill()
+
+    xs = [float(full_x)] + [float(c) for c in child_xs]
+    min_x, max_x = min(xs), max(xs)
+    gray = (0.58, 0.64, 0.72)
+
+    ctx.save()
+    ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+    ctx.set_line_join(cairo.LINE_JOIN_ROUND)
+    ctx.set_source_rgb(*gray)
+    ctx.set_line_width(1.5)
+
+    ctx.new_path()
+    ctx.move_to(full_x, 0.0)
+    ctx.line_to(full_x, bus_y)
+    ctx.stroke()
+
+    if max_x - min_x > 0.5:
+        ctx.new_path()
+        ctx.move_to(min_x, bus_y)
+        ctx.line_to(max_x, bus_y)
+        ctx.stroke()
+
+    for cx in child_xs:
+        ctx.new_path()
+        ctx.move_to(cx, bus_y)
+        ctx.line_to(cx, head_y)
+        ctx.stroke()
+        _draw_arrowhead(cx, gray)
+
+    if isinstance(active_index, int) and 0 <= active_index < len(child_xs):
+        acx = float(child_xs[active_index])
+        cmin, cmax = min(full_x, acx), max(full_x, acx)
+        ctx.set_source_rgb(*active_color)
+        ctx.set_line_width(2.2)
+
+        ctx.new_path()
+        ctx.move_to(full_x, 0.0)
+        ctx.line_to(full_x, bus_y)
+        ctx.stroke()
+
+        if cmax - cmin > 0.5:
+            ctx.new_path()
+            ctx.move_to(cmin, bus_y)
+            ctx.line_to(cmax, bus_y)
+            ctx.stroke()
+
+        ctx.new_path()
+        ctx.move_to(acx, bus_y)
+        ctx.line_to(acx, head_y)
+        ctx.stroke()
+        _draw_arrowhead(acx, active_color)
+
+    ctx.restore()
+
+
+def make_branch_bus_widget(
+    full_widget,
+    child_widgets: List[object],
+    active_index: Optional[int] = None,
+    active_color: Tuple[float, float, float] = (0.02, 0.59, 0.41),
+):
+    """Create a Gtk.DrawingArea rendering orthogonal Full->Diff connectors and state."""
+    state = {
+        "active_index": active_index,
+        "active_color": active_color,
+        "full_widget": full_widget,
+        "child_widgets": list(child_widgets or ()),
+    }
+    if (
+        cairo is None
+        or not hasattr(Gtk, "DrawingArea")
+        or full_widget is None
+        or not state["child_widgets"]
+        or not hasattr(full_widget, "translate_coordinates")
+    ):
+        return None, state
+
+    da = Gtk.DrawingArea()
+    da.set_size_request(-1, 20)
+    da.set_hexpand(True)
+
+    def _center_x(widget, fallback_x: float) -> float:
+        try:
+            w_alloc = widget.get_allocated_width()
+            if w_alloc > 1 and widget.get_mapped() and da.get_mapped():
+                coords = widget.translate_coordinates(da, w_alloc / 2.0, 0)
+                if coords is not None:
+                    return float(coords[0])
+        except Exception:
+            pass
+        return fallback_x
+
+    def _on_draw(widget, ctx):
+        alloc = widget.get_allocation()
+        w = max(2.0, float(alloc.width))
+        h = max(6.0, float(alloc.height))
+        fx = _center_x(state["full_widget"], w / 2.0)
+        n = len(state["child_widgets"])
+        cxs = [
+            _center_x(cw, w * (idx + 0.5) / max(1, n))
+            for idx, cw in enumerate(state["child_widgets"])
+        ]
+        _draw_branch_bus(
+            ctx,
+            w,
+            h,
+            fx,
+            cxs,
+            active_index=state.get("active_index"),
+            active_color=state.get("active_color") or (0.02, 0.59, 0.41),
+        )
+        return False
+
+    da.connect("draw", _on_draw)
+    return da, state

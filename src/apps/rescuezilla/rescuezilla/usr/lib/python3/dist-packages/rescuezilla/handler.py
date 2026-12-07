@@ -1226,7 +1226,14 @@ def backup_set_timeline_model(
     """
     entry = entry if isinstance(entry, dict) else {}
     now = now or datetime.today()
-    model = {"blocks": [], "explanation": "", "base": None, "blocked": False}
+    model = {
+        "action": action,
+        "blocks": [],
+        "groups": [],
+        "explanation": "",
+        "base": None,
+        "blocked": False,
+    }
     if action not in ("existing_full", "existing_diff") or not entry:
         model["blocks"] = [
             {
@@ -1333,6 +1340,48 @@ def backup_set_timeline_model(
     )
     model["blocks"] = blocks
     model["blocked"] = blocked
+    all_dts = [_timeline_datetime(p) for p in points]
+    all_years = {d.year for d in all_dts if d is not None} | {now.year}
+    all_with_year = len(all_years) > 1
+    base_full_pt = points[base_idx] if base_idx is not None else None
+    for grp in backup_set.group_timeline_by_full_base(points):
+        fpt = grp.get("full")
+        g_item = {
+            "index": grp.get("index"),
+            "label": grp.get("label") or "?",
+            "full": None,
+            "diffs": [],
+        }
+        if fpt is not None:
+            fdt = _timeline_datetime(fpt)
+            ft_txt = (
+                fdt.strftime("%Y-%m-%d %H:%M" if all_with_year else "%m-%d %H:%M")
+                if fdt is not None
+                else str(fpt.get("display_time") or fpt.get("name") or "?")
+            )
+            g_item["full"] = {
+                "point": fpt,
+                "time_text": ft_txt,
+                "type_text": backup_set_point_type_text(fpt),
+                "is_base": fpt is base_full_pt,
+                "complete": fpt.get("complete") is not False,
+            }
+        for dpt in grp.get("diffs") or []:
+            ddt = _timeline_datetime(dpt)
+            dt_txt = (
+                ddt.strftime("%Y-%m-%d %H:%M" if all_with_year else "%m-%d %H:%M")
+                if ddt is not None
+                else str(dpt.get("display_time") or dpt.get("name") or "?")
+            )
+            g_item["diffs"].append(
+                {
+                    "point": dpt,
+                    "time_text": dt_txt,
+                    "type_text": backup_set_point_type_text(dpt),
+                    "complete": dpt.get("complete") is not False,
+                }
+            )
+        model["groups"].append(g_item)
     if action == "existing_full":
         model["explanation"] = _(
             "This backup is a new Full point; later differential backups will be based on it."
@@ -1565,7 +1614,8 @@ SEEKZILLA_BSET_CARDS_MIN_HEIGHT = 140
 # Backup Step 4 card timeline: existing points shown at most (older ones collapse).
 SEEKZILLA_TIMELINE_MAX_POINTS = 4
 # Backup Step 4 timeline blocks and status tags (fixed light colours: the Live
-# ISO uses the light Adwaita theme).
+# ISO uses the light Adwaita theme). Base classes appear first so state classes
+# (.rz-tl-selected, .rz-tl-base, .rz-tl-base-green) override cleanly in GTK CSS.
 SEEKZILLA_STEP4_CSS = """
 .rz-tag { padding: 0 6px; border-radius: 8px; font-size: smaller;
           background-color: #e5e7eb; color: #1f2937; }
@@ -1573,17 +1623,26 @@ SEEKZILLA_STEP4_CSS = """
 .rz-tag-good { background-color: #dcfce7; color: #14532d; }
 .rz-tag-warn { background-color: #fef3c7; color: #78350f; }
 .rz-tag-bad { background-color: #fee2e2; color: #7f1d1d; }
+.rz-tl-group { border: 1px solid #cbd5e1; border-radius: 6px;
+               background-color: #f8fafc; padding: 4px 6px; }
+.rz-tl-group-this { border: 1.5px dashed #c2410c; border-radius: 6px;
+                    background-color: #fff7ed; padding: 4px 6px; }
 .rz-tl-block { border: 1px solid #94a3b8; border-radius: 4px;
-               background-color: #f8fafc; color: #0f172a; }
-.rz-tl-base { border: 3px solid #1d4ed8; background-color: #e0e7ff; }
-.rz-tl-clickable { border-width: 1.5px; }
-.rz-tl-selected { border: 2px solid #0284c7; background-color: #e0f2fe; color: #0c4a6e; }
+               background-color: #ffffff; color: #0f172a; }
 .rz-tl-rp-node { border: 1px solid #cbd5e1; border-radius: 5px;
-                 background-color: #f8fafc; color: #0f172a; }
+                 background-color: #ffffff; color: #0f172a; }
+.rz-tl-clickable { border-width: 1.5px; }
+.rz-tl-base { border: 2px solid #1d4ed8; background-color: #e0e7ff; color: #1e3a8a; }
+.rz-tl-base-green { border: 2px solid #059669; background-color: #dcfce7; color: #14532d; }
+.rz-tl-selected { border: 2px solid #0284c7; background-color: #e0f2fe; color: #0c4a6e; }
 .rz-tl-incomplete { border-style: dashed; background-color: #f1f5f9; color: #94a3b8; }
 .rz-tl-older { border-style: dotted; background-color: #ffffff; color: #475569; }
 .rz-tl-this { border: 2px dashed #c2410c; background-color: #fff7ed; color: #7c2d12; }
 .rz-tl-arrow { color: #64748b; }
+.rz-tl-divider { color: #64748b; font-weight: bold; padding: 0 2px; }
+.rz-tl-del-btn { padding: 0 3px; min-height: 16px; min-width: 16px;
+                 border-radius: 3px; color: #64748b; border: none; background: transparent; }
+.rz-tl-del-btn:hover { background-color: #fee2e2; color: #b91c1c; }
 """
 # Recovery point grid: column -> (minimum width in characters, ellipsize mode)
 # for the columns that shrink first (4 = Folder, 5 = Notes); Base must stay readable.
@@ -2496,6 +2555,14 @@ class Handler:
                         self.handle_mount_local_or_remote()
                     )
                 elif self.current_page == Page.BACKUP_DESTINATION_FOLDER:
+                    if getattr(self, "_bset_delete_in_progress", False):
+                        ErrorMessageModalPopup(
+                            self.builder,
+                            _(
+                                "A backup point deletion is currently in progress. Please wait for it to finish."
+                            ),
+                        )
+                        return
                     # SeekZilla v2.3: every drive picks New Folder / existing
                     # folder Differential / existing folder Full on its own card.
                     choices, choice_error = self.get_backup_set_choices()
@@ -4181,8 +4248,8 @@ class Handler:
         rp_timeline_scrolled = Gtk.ScrolledWindow()
         rp_timeline_scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
         rp_timeline_scrolled.set_shadow_type(Gtk.ShadowType.NONE)
-        rp_timeline_scrolled.set_min_content_height(56)
-        rp_timeline_scrolled.set_max_content_height(68)
+        rp_timeline_scrolled.set_min_content_height(64)
+        rp_timeline_scrolled.set_max_content_height(132)
         rp_timeline_scrolled.set_propagate_natural_height(True)
         rp_timeline_scrolled.set_no_show_all(True)
         rp_timeline_scrolled.add(rp_timeline_box)
@@ -4241,6 +4308,7 @@ class Handler:
             "timeline_scrolled": rp_timeline_scrolled,
             "timeline_box": rp_timeline_box,
             "timeline_nodes": collections.OrderedDict(),
+            "timeline_buses": [],
             "scrolled": scrolled,
             "rows_box": rows_box,
             "header_grid": header_grid,
@@ -4453,9 +4521,9 @@ class Handler:
                 max(1, lst.get_allocated_width())
             )[1]
             # Recovery points first (up to the configured maximum), the image
-            # table keeps at least ~3 rows; below that both shrink to a floor.
-            list_target = min(rows_natural, fit["list_max_content"], max(58, room - 110))
-            table_target = max(56, room - list_target)
+            # table keeps at least ~2-3 rows; below that both shrink to a floor.
+            list_target = min(rows_natural, fit["list_max_content"], max(48, room - 88))
+            table_target = max(52, room - list_target)
             if abs(list_target - list_cur) > 2:
                 # GTK requires min <= max at every step.
                 if list_target < list_cur:
@@ -4753,7 +4821,7 @@ class Handler:
         return False
 
     def _rebuild_recovery_point_timeline(self, mode):
-        """Render chronological clickable horizontal timeline above Step 2 rows."""
+        """Render 2-row Full-anchored branching timeline (no Diff->Diff chaining) above Step 2 rows."""
         panel = (getattr(self, "rp_panels", None) or {}).get(mode)
         if not panel:
             return
@@ -4766,17 +4834,16 @@ class Handler:
             tbox.remove(child)
             child.destroy()
         panel["timeline_nodes"] = collections.OrderedDict()
+        panel["timeline_buses"] = []
         points = list(reversed(list(panel.get("points") or [])))  # oldest -> newest
         if not points:
             if tscrolled is not None:
                 tscrolled.set_visible(False)
             return
         ui_mod = globals().get("ui_visuals")
-        for idx, point in enumerate(points):
-            if idx:
-                arrow = Gtk.Label(label="→")
-                self._add_css_class(arrow, "rz-tl-arrow")
-                tbox.pack_start(arrow, False, False, 0)
+        groups = backup_set.group_timeline_by_full_base(points)
+
+        def _make_rp_node(point, grp_label, is_full_role):
             key = point.get("key")
             event = Gtk.EventBox()
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -4794,26 +4861,29 @@ class Handler:
                     ikind = "warning"
                 elif point.get("kind") == "diff":
                     ikind = "point_diff"
-                elif point.get("kind") == "root_full":
+                elif point.get("kind") == "root_full" or point.get("is_root"):
                     ikind = "point_initial"
                 else:
                     ikind = "point_full"
                 ic = ui_mod.make_inline_icon(ikind, 14)
                 if ic is not None:
                     top_row.pack_start(ic, False, False, 0)
-            time_lbl = Gtk.Label()
             disp = str(point.get("display_time") or "?")
             latest_tag = " ★" if key == panel.get("latest_key") else ""
-            time_lbl.set_markup("<small><b>" + esc(disp + latest_tag) + "</b></small>")
+            prefix = (grp_label + " · ") if (is_full_role and grp_label and grp_label != "?") else ""
+            time_lbl = Gtk.Label()
+            time_lbl.set_markup("<small><b>" + esc(prefix + disp + latest_tag) + "</b></small>")
             top_row.pack_start(time_lbl, False, False, 0)
             inner.pack_start(top_row, False, False, 0)
 
             size = recovery_point_data_bytes(point.get("dir"))
             size_txt = Utility.human_readable_filesize(size) if size is not None else "?"
+            sub_txt = recovery_point_kind_tag(point)
+            if (not is_full_role) and grp_label and grp_label != "?":
+                sub_txt += " · " + _("Base {label}").format(label=grp_label)
+            sub_txt += " · " + size_txt
             sub_lbl = Gtk.Label()
-            sub_lbl.set_markup(
-                "<small>" + esc(recovery_point_kind_tag(point) + " · " + size_txt) + "</small>"
-            )
+            sub_lbl.set_markup("<small>" + esc(sub_txt) + "</small>")
             inner.pack_start(sub_lbl, False, False, 0)
 
             tip = point.get("dir") or ""
@@ -4837,7 +4907,54 @@ class Handler:
                     pass
                 event.connect("button-press-event", self._on_rp_timeline_node_clicked, mode, key)
             panel["timeline_nodes"][key] = {"event": event, "point": point}
-            tbox.pack_start(event, False, False, 0)
+            return event
+
+        for gidx, grp in enumerate(groups):
+            if gidx:
+                div = Gtk.Label(label="▸")
+                self._add_css_class(div, "rz-tl-divider")
+                tbox.pack_start(div, False, False, 0)
+
+            grp_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            self._add_css_class(grp_box, "rz-tl-group")
+
+            fpt = grp.get("full")
+            dpts = list(grp.get("diffs") or [])
+            full_event = None
+            if fpt is not None:
+                full_event = _make_rp_node(fpt, grp.get("label"), is_full_role=True)
+                full_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+                if hasattr(full_row, "set_halign") and hasattr(Gtk, "Align"):
+                    full_row.set_halign(Gtk.Align.CENTER)
+                full_row.pack_start(full_event, False, False, 0)
+                grp_box.pack_start(full_row, False, False, 0)
+
+            if dpts:
+                diff_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                if hasattr(diff_row, "set_halign") and hasattr(Gtk, "Align"):
+                    diff_row.set_halign(Gtk.Align.CENTER)
+                child_events = []
+                child_keys = []
+                for dpt in dpts:
+                    dev = _make_rp_node(dpt, grp.get("label"), is_full_role=False)
+                    child_events.append(dev)
+                    child_keys.append(dpt.get("key"))
+                    diff_row.pack_start(dev, False, False, 0)
+
+                if ui_mod is not None and full_event is not None:
+                    bus_da, bus_state = ui_mod.make_branch_bus_widget(
+                        full_event,
+                        child_events,
+                        active_index=None,
+                        active_color=(0.02, 0.59, 0.41),
+                    )
+                    if bus_da is not None:
+                        grp_box.pack_start(bus_da, False, False, 0)
+                        panel["timeline_buses"].append((bus_da, bus_state, child_keys))
+                grp_box.pack_start(diff_row, False, False, 0)
+
+            tbox.pack_start(grp_box, False, False, 0)
+
         tbox.show_all()
         if tscrolled is not None:
             tscrolled.set_visible(True)
@@ -4866,10 +4983,16 @@ class Handler:
                 continue
             ctx.remove_class("rz-tl-selected")
             ctx.remove_class("rz-tl-base")
+            ctx.remove_class("rz-tl-base-green")
             if key == sel_key:
                 ctx.add_class("rz-tl-selected")
             elif base_real and os.path.normpath(str(pt.get("realpath") or pt.get("dir") or "")) == base_real:
-                ctx.add_class("rz-tl-base")
+                ctx.add_class("rz-tl-base-green")
+
+        for bus_da, bus_state, child_keys in panel.get("timeline_buses") or []:
+            bus_state["active_index"] = child_keys.index(sel_key) if sel_key in child_keys else None
+            if hasattr(bus_da, "queue_draw"):
+                bus_da.queue_draw()
 
     def _on_rp_timeline_node_clicked(self, _widget, _event, mode, key):
         panel = (getattr(self, "rp_panels", None) or {}).get(mode)
@@ -5048,6 +5171,7 @@ class Handler:
         self.diff_selection = None
         self.diff_compression_warning_label = None
         self.diff_bhash_build_in_progress = False
+        self._bset_delete_in_progress = False
         self.bset_scan = None
         self.bset_entries_by_drive = collections.OrderedDict()
         self.bset_choices = collections.OrderedDict()
@@ -5818,7 +5942,21 @@ class Handler:
         vbox.pack_start(timeline_title, False, False, 0)
         timeline_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         timeline_box.set_margin_start(6)
-        vbox.pack_start(timeline_box, False, False, 0)
+        timeline_scrolled = None
+        if hasattr(Gtk, "ScrolledWindow"):
+            timeline_scrolled = Gtk.ScrolledWindow()
+            timeline_scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+            timeline_scrolled.set_shadow_type(Gtk.ShadowType.NONE)
+            if hasattr(timeline_scrolled, "set_min_content_height"):
+                timeline_scrolled.set_min_content_height(64)
+            if hasattr(timeline_scrolled, "set_max_content_height"):
+                timeline_scrolled.set_max_content_height(155)
+            if hasattr(timeline_scrolled, "set_propagate_natural_height"):
+                timeline_scrolled.set_propagate_natural_height(True)
+            timeline_scrolled.add(timeline_box)
+            vbox.pack_start(timeline_scrolled, False, False, 0)
+        else:
+            vbox.pack_start(timeline_box, False, False, 0)
         plan_label = Gtk.Label()
         plan_label.set_xalign(0.0)
         plan_label.set_line_wrap(True)
@@ -5841,6 +5979,7 @@ class Handler:
             "tag_texts": tag_texts,
             "summary_labels": summary_labels,
             "timeline_title": timeline_title,
+            "timeline_scrolled": timeline_scrolled,
             "timeline_box": timeline_box,
             "timeline_model": None,
             "plan_label": plan_label,
@@ -5888,7 +6027,7 @@ class Handler:
         model = backup_set_timeline_model(
             entry,
             action,
-            max_points=6,
+            max_points=64,
             selected_base_dir=selected_base_dir if action == "existing_diff" else None,
         )
         if action == "new_full":
@@ -5901,7 +6040,9 @@ class Handler:
                 if p.get("kind") in ("full", "root_full") and p.get("complete", True) is not False
             )
             if full_cnt >= 2:
-                title += " " + _("(click a Full point to choose Differential base)")
+                title += " " + _("(click a Full point to switch base; click × to delete)")
+            else:
+                title += " " + _("(click × to delete a point)")
         lines = []
         blocked = backup_set_blocked_text(eff_entry, dk) if action == "existing_diff" else ""
         if blocked:
@@ -5953,7 +6094,9 @@ class Handler:
 
     def _on_backup_timeline_node_clicked(self, _widget, _event, dk, entry, point):
         """Select a Full point on the Step 4 timeline as the differential base."""
-        if getattr(self, "diff_bhash_build_in_progress", False):
+        if getattr(self, "diff_bhash_build_in_progress", False) or getattr(
+            self, "_bset_delete_in_progress", False
+        ):
             return False
         if not entry or not point or point.get("complete", True) is False:
             return False
@@ -5992,84 +6135,411 @@ class Handler:
         self._update_backup_set_widgets()
         return True
 
+    def _on_backup_timeline_diff_clicked(self, _widget, _event, dk, entry, point):
+        """Explain 1-hop rule when user clicks a Differential card in Backup Step 4."""
+        if getattr(self, "diff_bhash_build_in_progress", False) or getattr(
+            self, "_bset_delete_in_progress", False
+        ):
+            return False
+        disp = str((point or {}).get("display_time") or (point or {}).get("name") or "?")
+        self._bset_status_text = _(
+            "1-hop differential rule: a Differential backup cannot be based on another Differential ({date}). Click a Full point above to switch base, or click × to delete it."
+        ).format(date=disp)
+        self._update_backup_set_widgets()
+        return True
+
+    def _on_backup_timeline_delete_clicked(self, _button, dk, entry, point):
+        """Validate, confirm, and delete a single Diff or Full block from Backup Step 4."""
+        if getattr(self, "diff_bhash_build_in_progress", False) or getattr(
+            self, "_bset_delete_in_progress", False
+        ):
+            return
+        if not entry or not point:
+            return
+        plan = backup_set.plan_delete_backup_point(
+            entry.get("set_dir") or "",
+            point.get("path") or "",
+            parent_dir=self._get_backup_parent_dir(),
+        )
+        if not plan.get("allowed"):
+            ErrorMessageModalPopup(
+                self.builder, plan.get("error") or _("Cannot delete this backup point.")
+            )
+            return
+        mode = plan["mode"]
+        tgt = plan["target"]
+        deps = plan.get("dependent_diffs") or []
+        size_txt = self._format_bytes(plan.get("total_reclaim_bytes") or 0)
+        tgt_disp = tgt.get("display_time") or tgt.get("name") or "?"
+        set_name = entry.get("set_name") or os.path.basename(plan["set_dir"])
+
+        if mode == "delete_diff":
+            heading = _("Delete this Differential backup point?")
+            body = _(
+                "Point to delete: {date} [Differential]\nIn folder: {folder}\nSpace freed: {size}\n\nNo other backup point depends on this Differential snapshot."
+            ).format(date=tgt_disp, folder=set_name, size=size_txt)
+        elif mode == "delete_snapshot_full":
+            heading = _("Delete this Full backup point?")
+            if deps:
+                dep_lines = "\n".join(
+                    "  • {d} [Differential]".format(d=d.get("display_time") or d.get("name") or "?")
+                    for d in deps
+                )
+                body = _(
+                    "Full point to delete: {date}\nThe following {count} Differential snapshot(s) depend directly on it and will also be deleted:\n{deps}\nTotal space freed: {size}"
+                ).format(date=tgt_disp, count=len(deps), deps=dep_lines, size=size_txt)
+            else:
+                body = _(
+                    "Full point to delete: {date}\nIn folder: {folder}\nSpace freed: {size}\n\nNo Differential snapshot depends on it."
+                ).format(date=tgt_disp, folder=set_name, size=size_txt)
+        elif mode == "delete_root_promote":
+            prom = plan["promote_full"]
+            prom_disp = prom.get("display_time") or prom.get("name") or "?"
+            heading = _("Delete the Initial Full and promote the next Full?")
+            dep_note = (
+                _(
+                    "\nThe following {count} Differential snapshot(s) based on it will also be deleted:\n{deps}"
+                ).format(
+                    count=len(deps),
+                    deps="\n".join(
+                        "  • {d}".format(d=d.get("display_time") or d.get("name") or "?")
+                        for d in deps
+                    ),
+                )
+                if deps
+                else ""
+            )
+            body = _(
+                "Initial Full to delete: {date}{dep_note}\nNext complete Full ({prom}) and its Differential snapshots will be preserved and promoted to become the new root of the backup folder.\nSpace freed: {size}"
+            ).format(date=tgt_disp, dep_note=dep_note, prom=prom_disp, size=size_txt)
+        else:
+            heading = _("Delete the entire backup folder?")
+            body = _(
+                "{date} is the only complete Full backup in {folder}.\nDeleting it will permanently delete the entire backup folder and all {count} snapshot(s) inside it.\nTotal space freed: {size}"
+            ).format(
+                date=tgt_disp,
+                folder=set_name,
+                count=max(0, len(deps)),
+                size=size_txt,
+            )
+
+        dialog = Gtk.MessageDialog(
+            transient_for=self._get_builder_object("main_window"),
+            modal=True,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.CANCEL,
+            text=heading,
+        )
+        dialog.add_button(_("Delete"), Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        dialog.format_secondary_text(body + "\n\n" + _("This cannot be undone."))
+        try:
+            response = dialog.run()
+        finally:
+            dialog.destroy()
+        if response == Gtk.ResponseType.OK:
+            self._start_backup_point_delete(dk, plan)
+
+    def _start_backup_point_delete(self, dk, plan):
+        self._bset_delete_in_progress = True
+        self._bset_status_text = _("Deleting selected backup point…")
+        self._update_backup_set_widgets()
+
+        def _worker():
+            result, err = None, None
+            try:
+                result = backup_set.execute_delete_backup_point(plan)
+            except Exception as exc:
+                traceback.print_exc()
+                err = str(exc)
+            GLib.idle_add(self._finish_backup_point_delete, dk, plan, result, err)
+
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+
+    def _finish_backup_point_delete(self, dk, plan, result, error):
+        self._bset_delete_in_progress = False
+        if error:
+            self._bset_status_text = _("Delete failed: {err}").format(err=error)
+            ErrorMessageModalPopup(
+                self.builder, _("Could not delete backup point: {err}").format(err=error)
+            )
+            self._update_backup_set_widgets()
+            return False
+
+        reclaimed = self._format_bytes((result or {}).get("reclaimed_bytes") or 0)
+        mode = (result or {}).get("mode")
+        if mode == "delete_root_promote" and (result or {}).get("final_set_dir"):
+            final_dir = result["final_set_dir"]
+            ch = (self.bset_choices or {}).get(dk)
+            if ch and ch.get("set_dir") and os.path.normpath(ch["set_dir"]) == os.path.normpath(plan["set_dir"]):
+                ch["set_dir"] = final_dir
+                if ch.get("base_dir") and os.path.normpath(ch["base_dir"]) == os.path.normpath(
+                    plan["target"]["path"]
+                ):
+                    ch["base_dir"] = final_dir
+                elif ch.get("base_dir") and os.path.normpath(ch["base_dir"]) == os.path.normpath(
+                    plan["promote_full"]["path"]
+                ):
+                    ch["base_dir"] = final_dir
+        elif mode == "delete_entire_set":
+            ch = (self.bset_choices or {}).get(dk)
+            if ch and ch.get("set_dir") and os.path.normpath(ch["set_dir"]) == os.path.normpath(plan["set_dir"]):
+                self.bset_choices[dk] = {"action": "new_full", "set_dir": None, "base_dir": None}
+        else:
+            ch = (self.bset_choices or {}).get(dk)
+            if ch and ch.get("base_dir") and os.path.normpath(ch["base_dir"]) == os.path.normpath(
+                plan["target"]["path"]
+            ):
+                ch["base_dir"] = None
+
+        self._bset_status_text = _("Deleted backup point (freed {size}).").format(size=reclaimed)
+        parent = self._get_backup_parent_dir()
+        if parent:
+            self._start_backup_set_fast_scan(parent)
+        else:
+            self._update_backup_set_widgets()
+        return False
+
     def _render_timeline_blocks(self, box, model, dk=None, entry=None):
-        """Draw the timeline `model` (backup_set_timeline_model) into the HBox `box`."""
+        """Draw the 2-row Full-anchored branching timeline into `box` (no Diff->Diff arrows)."""
         esc = GObject.markup_escape_text
         for child in list(box.get_children()):
             box.remove(child)
             child.destroy()
         if not model:
             return
-        for i, block in enumerate(model["blocks"]):
-            if i:
-                arrow = Gtk.Label(label="→")
-                self._add_css_class(arrow, "rz-tl-arrow")
-                box.pack_start(arrow, False, False, 0)
-            event = Gtk.EventBox()
-            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-            inner.set_border_width(4)
-            kind = block["kind"]
-            classes = ["rz-tl-block"]
-            point = block.get("point") or {}
-            can_click = (
-                dk is not None
-                and entry is not None
-                and kind == "point"
-                and block.get("complete", True)
-                and not entry.get("not_indexable_reason")
-                and (point.get("kind") in ("full", "root_full") or bool(point.get("base_resolved_realpath")))
-            )
-            if kind == "this":
-                classes.append("rz-tl-this")
-            elif kind in ("older", "gap"):
-                classes.append("rz-tl-older")
-            elif block.get("is_base"):
-                classes.append("rz-tl-base")
-            elif not block.get("complete", True):
-                classes.append("rz-tl-incomplete")
-            elif can_click and point.get("kind") in ("full", "root_full"):
-                classes.append("rz-tl-clickable")
-            self._add_css_class(event, *classes)
-            top = Gtk.Label()
-            top.set_markup("<b>" + esc(block["time_text"]) + "</b>")
-            inner.pack_start(top, False, False, 0)
-            if block.get("type_text"):
-                inner.pack_start(Gtk.Label(label=block["type_text"]), False, False, 0)
-            if block.get("is_base"):
-                base = Gtk.Label()
-                base.set_markup("<small><b>" + esc(_("Base")) + "</b></small>")
-                inner.pack_start(base, False, False, 0)
-            if point.get("path"):
-                tip = point["path"]
-                if point.get("complete") is False and point.get("incomplete_reason"):
-                    tip += "\n" + _("Incomplete: {reason}").format(
-                        reason=point["incomplete_reason"]
-                    )
-                elif can_click and point.get("kind") in ("full", "root_full"):
-                    tip += "\n" + _("Click to use this Full point as the Differential base")
-                elif can_click and point.get("kind") == "diff":
-                    tip += "\n" + _(
-                        "1-hop differential: click to select this snapshot's Full base (choose Full to create a new standalone Full point)"
-                    )
-                event.set_tooltip_text(tip)
-            event.add(inner)
-            if can_click and hasattr(event, "connect"):
+        ui_mod = globals().get("ui_visuals")
+        busy = bool(getattr(self, "diff_bhash_build_in_progress", False)) or bool(
+            getattr(self, "_bset_delete_in_progress", False)
+        )
+        action = model.get("action")
+        groups = list(model.get("groups") or [])
+        blocked = bool(model.get("blocked"))
+
+        def _attach_button_press(ev, cb, *args):
+            if hasattr(ev, "connect"):
                 try:
                     from gi.repository import Gdk
 
-                    if hasattr(event, "add_events"):
-                        event.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+                    if hasattr(ev, "add_events"):
+                        ev.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
                 except Exception:
                     pass
-                event.connect(
-                    "button-press-event", self._on_backup_timeline_node_clicked, dk, entry, point
+                ev.connect("button-press-event", cb, *args)
+
+        def _make_card_box(classes, top_txt, sub_txt, badge_txt=None, point=None, click_cb=None, del_point=None, tip_txt=""):
+            wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+            self._add_css_class(wrap, *classes)
+            ev = Gtk.EventBox()
+            if hasattr(ev, "set_visible_window"):
+                ev.set_visible_window(False)
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            inner.set_border_width(4)
+            top = Gtk.Label()
+            top.set_markup("<small><b>" + esc(top_txt) + "</b></small>")
+            inner.pack_start(top, False, False, 0)
+            if sub_txt:
+                sub = Gtk.Label()
+                sub.set_markup("<small>" + esc(sub_txt) + "</small>")
+                inner.pack_start(sub, False, False, 0)
+            if badge_txt:
+                bl = Gtk.Label()
+                bl.set_markup("<small><b>" + esc(badge_txt) + "</b></small>")
+                inner.pack_start(bl, False, False, 0)
+            ev.add(inner)
+            if tip_txt:
+                wrap.set_tooltip_text(tip_txt)
+            if click_cb is not None and point is not None:
+                _attach_button_press(ev, click_cb, dk, entry, point)
+            wrap.pack_start(ev, True, True, 0)
+            if del_point is not None and dk is not None and entry is not None:
+                del_btn = Gtk.Button(label="×")
+                if hasattr(del_btn, "set_relief") and hasattr(Gtk, "ReliefStyle"):
+                    del_btn.set_relief(Gtk.ReliefStyle.NONE)
+                if hasattr(del_btn, "set_can_focus"):
+                    del_btn.set_can_focus(False)
+                if hasattr(del_btn, "set_valign") and hasattr(Gtk, "Align"):
+                    del_btn.set_valign(Gtk.Align.START)
+                self._add_css_class(del_btn, "rz-tl-del-btn")
+                del_btn.set_tooltip_text(_("Delete this backup point from disk…"))
+                del_btn.set_sensitive(not busy)
+                del_btn.connect("clicked", self._on_backup_timeline_delete_clicked, dk, entry, del_point)
+                wrap.pack_start(del_btn, False, False, 0)
+            return wrap
+
+        if action == "new_full" or not groups:
+            grp_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            self._add_css_class(grp_box, "rz-tl-group-this")
+            card = _make_card_box(
+                ["rz-tl-block", "rz-tl-this"],
+                "● F1 · " + _("This backup"),
+                _("Full, new folder"),
+            )
+            grp_box.pack_start(card, False, False, 0)
+            box.pack_start(grp_box, False, False, 0)
+            box.show_all()
+            return
+
+        has_base_group = any((g.get("full") or {}).get("is_base") for g in groups)
+        for gidx, grp in enumerate(groups):
+            if gidx:
+                div = Gtk.Label(label="▸")
+                self._add_css_class(div, "rz-tl-divider")
+                box.pack_start(div, False, False, 0)
+
+            grp_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            self._add_css_class(grp_box, "rz-tl-group")
+
+            f_item = grp.get("full")
+            g_label = grp.get("label") or "?"
+            full_widget = None
+            is_active_base = bool(f_item and f_item.get("is_base"))
+
+            if f_item is not None:
+                fpt = f_item["point"]
+                f_complete = bool(f_item.get("complete", True))
+                can_click_full = (
+                    dk is not None
+                    and entry is not None
+                    and f_complete
+                    and not entry.get("not_indexable_reason")
                 )
-            box.pack_start(event, False, False, 0)
+                classes = ["rz-tl-block"]
+                if is_active_base:
+                    classes.append("rz-tl-base")
+                elif not f_complete:
+                    classes.append("rz-tl-incomplete")
+                elif can_click_full:
+                    classes.append("rz-tl-clickable")
+                f_size = (
+                    self._format_bytes(fpt["size_bytes"])
+                    if fpt.get("size_bytes") is not None
+                    else ""
+                )
+                sub_parts = [f_item.get("type_text") or ""]
+                if f_size:
+                    sub_parts.append(f_size)
+                f_tip = fpt.get("path") or ""
+                if not f_complete and fpt.get("incomplete_reason"):
+                    f_tip += "\n" + _("Incomplete: {reason}").format(reason=fpt["incomplete_reason"])
+                elif can_click_full:
+                    f_tip += "\n" + _("Click to use this Full point as the Differential base")
+                full_widget = _make_card_box(
+                    classes,
+                    "● " + g_label + " · " + f_item["time_text"],
+                    " · ".join(p for p in sub_parts if p),
+                    badge_txt=_("Base") if is_active_base else None,
+                    point=fpt,
+                    click_cb=self._on_backup_timeline_node_clicked if can_click_full else None,
+                    del_point=fpt,
+                    tip_txt=f_tip,
+                )
+                full_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+                if hasattr(full_row, "set_halign") and hasattr(Gtk, "Align"):
+                    full_row.set_halign(Gtk.Align.CENTER)
+                full_row.pack_start(full_widget, False, False, 0)
+                grp_box.pack_start(full_row, False, False, 0)
+
+            d_items = list(grp.get("diffs") or [])
+            show_pending_here = (
+                action == "existing_diff"
+                and not blocked
+                and (is_active_base or (not has_base_group and gidx == len(groups) - 1))
+            )
+
+            if d_items or show_pending_here:
+                diff_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                if hasattr(diff_row, "set_halign") and hasattr(Gtk, "Align"):
+                    diff_row.set_halign(Gtk.Align.CENTER)
+                child_widgets = []
+                pending_idx = None
+                for d_item in d_items:
+                    dpt = d_item["point"]
+                    d_complete = bool(d_item.get("complete", True))
+                    d_classes = ["rz-tl-block"]
+                    if not d_complete:
+                        d_classes.append("rz-tl-incomplete")
+                    elif dk is not None and entry is not None:
+                        d_classes.append("rz-tl-clickable")
+                    d_size = (
+                        self._format_bytes(dpt["size_bytes"])
+                        if dpt.get("size_bytes") is not None
+                        else ""
+                    )
+                    d_sub_parts = [d_item.get("type_text") or _("Diff")]
+                    if g_label != "?":
+                        d_sub_parts.append(_("Base {label}").format(label=g_label))
+                    if d_size:
+                        d_sub_parts.append(d_size)
+                    d_tip = dpt.get("path") or ""
+                    if not d_complete and dpt.get("incomplete_reason"):
+                        d_tip += "\n" + _("Incomplete: {reason}").format(
+                            reason=dpt["incomplete_reason"]
+                        )
+                    else:
+                        d_tip += "\n" + _(
+                            "1-hop differential of {label} (click × to delete this point)"
+                        ).format(label=g_label)
+                    dw = _make_card_box(
+                        d_classes,
+                        "▲ " + d_item["time_text"],
+                        " · ".join(p for p in d_sub_parts if p),
+                        point=dpt,
+                        click_cb=self._on_backup_timeline_diff_clicked if (dk is not None and entry is not None) else None,
+                        del_point=dpt,
+                        tip_txt=d_tip,
+                    )
+                    child_widgets.append(dw)
+                    diff_row.pack_start(dw, False, False, 0)
+
+                if show_pending_here:
+                    pending_idx = len(child_widgets)
+                    pw = _make_card_box(
+                        ["rz-tl-block", "rz-tl-this"],
+                        "◌ " + _("This backup"),
+                        _("Differential · Base {label}").format(label=g_label),
+                    )
+                    child_widgets.append(pw)
+                    diff_row.pack_start(pw, False, False, 0)
+
+                if ui_mod is not None and full_widget is not None:
+                    bus_da, _bus_state = ui_mod.make_branch_bus_widget(
+                        full_widget,
+                        child_widgets,
+                        active_index=pending_idx,
+                        active_color=(0.76, 0.25, 0.05),
+                    )
+                    if bus_da is not None:
+                        grp_box.pack_start(bus_da, False, False, 0)
+                grp_box.pack_start(diff_row, False, False, 0)
+
+            box.pack_start(grp_box, False, False, 0)
+
+        if action == "existing_full" or (action == "existing_diff" and blocked):
+            div = Gtk.Label(label="▸")
+            self._add_css_class(div, "rz-tl-divider")
+            box.pack_start(div, False, False, 0)
+            p_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            self._add_css_class(p_box, "rz-tl-group-this")
+            next_idx = sum(1 for g in groups if g.get("full") is not None) + 1
+            if action == "existing_diff" and blocked:
+                top_t = "◌ " + _("This backup")
+                sub_t = _("Differential (not possible)")
+            else:
+                top_t = "● F{n} · ".format(n=next_idx) + _("This backup")
+                sub_t = _("Full (new standalone base)")
+            p_card = _make_card_box(["rz-tl-block", "rz-tl-this"], top_t, sub_t)
+            p_box.pack_start(p_card, False, False, 0)
+            box.pack_start(p_box, False, False, 0)
+
         box.show_all()
 
     def _update_backup_set_widgets(self):
         esc = GObject.markup_escape_text
-        building = bool(getattr(self, "diff_bhash_build_in_progress", False))
+        building = bool(getattr(self, "diff_bhash_build_in_progress", False)) or bool(
+            getattr(self, "_bset_delete_in_progress", False)
+        )
         needs_drives = []
         for dk, card in (getattr(self, "bset_cards", None) or {}).items():
             entries = (self.bset_entries_by_drive or {}).get(dk) or []
@@ -6100,6 +6570,8 @@ class Handler:
             card["timeline_title"].set_visible(bool(model))
             self._render_timeline_blocks(card["timeline_box"], model, dk=dk, entry=active_entry)
             card["timeline_box"].set_visible(bool(model))
+            if card.get("timeline_scrolled") is not None:
+                card["timeline_scrolled"].set_visible(bool(model))
             card["plan_label"].set_markup(markup)
             if choice.get("action") == "existing_diff":
                 entry = backup_set_entry_for_base(
@@ -6126,6 +6598,8 @@ class Handler:
                 self.bset_batch_button.set_sensitive(batch["visible"] and not building)
         status = getattr(self, "bset_status_label", None)
         if status is not None:
+            if status_text:
+                status.set_text(status_text)
             status.set_visible(bool(status_text) and not (batch_box is not None and batch["visible"]))
         problem_label = getattr(self, "bset_dest_problem_label", None)
         if problem_label is not None:
@@ -6261,7 +6735,9 @@ class Handler:
         self._on_build_all_missing_indexes_clicked(button)
 
     def _confirm_and_start_bhash_build(self, work):
-        if getattr(self, "diff_bhash_build_in_progress", False):
+        if getattr(self, "diff_bhash_build_in_progress", False) or getattr(
+            self, "_bset_delete_in_progress", False
+        ):
             return
         if not work:
             self._update_backup_set_widgets()

@@ -42,6 +42,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 # User-visible reason / error texts are translated with the "rescuezilla" text
 # domain (gettext.textdomain() is set by rescuezilla.py; identity otherwise).
 from gettext import gettext as _
@@ -1465,3 +1466,395 @@ def plan_backup_destinations(
         "set_dirs_by_drive": set_dirs,
         "existing_conflicts": conflicts,
     }, None
+
+
+def _point_norm_paths(point) -> list:
+    paths = []
+    for key in ("realpath", "path", "dir"):
+        val = (point or {}).get(key)
+        if val:
+            norm = os.path.normpath(str(val))
+            if norm not in paths:
+                paths.append(norm)
+    return paths
+
+
+def group_timeline_by_full_base(points):
+    """Group chronological points into Full-base clusters without Diff->Diff chaining.
+
+    Returns [{"index": 1, "label": "F1", "full": full_pt, "diffs": [...]}, ...].
+    Orphan diffs whose base Full is absent are collected in a trailing
+    {"index": None, "label": "?", "full": None, "diffs": [...]}.
+    """
+    groups = []
+    by_norm = {}
+    pts = list(points or [])
+    for pt in pts:
+        if (pt or {}).get("kind") in ("full", "root_full"):
+            idx = len(groups) + 1
+            grp = {"index": idx, "label": "F" + str(idx), "full": pt, "diffs": []}
+            groups.append(grp)
+            for norm in _point_norm_paths(pt):
+                by_norm[norm] = grp
+    orphan_diffs = []
+    for pt in pts:
+        if (pt or {}).get("kind") in ("full", "root_full"):
+            continue
+        base_cand = (pt or {}).get("base_resolved_realpath") or (pt or {}).get("base_dir") or ""
+        grp = by_norm.get(os.path.normpath(str(base_cand))) if base_cand else None
+        if grp is not None:
+            grp["diffs"].append(pt)
+        else:
+            orphan_diffs.append(pt)
+    if orphan_diffs:
+        groups.append({"index": None, "label": "?", "full": None, "diffs": orphan_diffs})
+    return groups
+
+
+def _check_safe_dir_path(path: str, label: str):
+    if not path or "\x00" in str(path):
+        return _("Invalid {label} path.").format(label=label)
+    norm = os.path.normpath(str(path))
+    if os.path.islink(norm):
+        return _("{label} is a symbolic link and cannot be modified: {path}").format(
+            label=label, path=path
+        )
+    if not os.path.isdir(norm):
+        return _("{label} folder no longer exists: {path}").format(label=label, path=path)
+    return ""
+
+
+def _compute_promoted_set_dir(set_dir: str, promote_name: str):
+    """Replace leading YYYY-MM-DD-HHMM prefix of `set_dir` with `promote_name`'s timestamp if safe."""
+    set_norm = os.path.normpath(set_dir)
+    set_name = os.path.basename(set_norm)
+    m_set = _TS_PREFIX_RE.match(set_name)
+    m_prom = _TS_PREFIX_RE.match(str(promote_name or ""))
+    if not m_set or not m_prom:
+        return None
+    new_name = m_prom.group(0) + set_name[m_set.end() :]
+    if not new_name or new_name == set_name:
+        return None
+    candidate = os.path.join(os.path.dirname(set_norm), new_name)
+    if os.path.lexists(candidate):
+        return None
+    return candidate
+
+
+def plan_delete_backup_point(set_dir: str, point_path: str, parent_dir: str = None) -> dict:
+    """Re-inspect disk state and build a validated deletion plan for one backup point."""
+    def _deny(msg: str) -> dict:
+        return {
+            "allowed": False,
+            "error": msg,
+            "mode": None,
+            "set_dir": set_dir,
+            "parent_dir": parent_dir,
+            "target": None,
+            "dependent_diffs": [],
+            "promote_full": None,
+            "rebased_diffs": [],
+            "renamed_set_dir": None,
+            "total_reclaim_bytes": 0,
+        }
+
+    err = _check_safe_dir_path(set_dir, _("backup folder"))
+    if err:
+        return _deny(err)
+    err = _check_safe_dir_path(point_path, _("backup point"))
+    if err:
+        return _deny(err)
+
+    set_norm = os.path.normpath(set_dir)
+    set_real = os.path.realpath(set_norm)
+    pt_real = os.path.realpath(os.path.normpath(point_path))
+
+    if set_real == "/" or os.path.ismount(set_norm) or os.path.ismount(set_real):
+        return _deny(_("Cannot delete a mount point or root directory: {path}").format(path=set_dir))
+
+    if parent_dir:
+        perr = _check_safe_dir_path(parent_dir, _("destination folder"))
+        if perr:
+            return _deny(perr)
+        parent_real = os.path.realpath(os.path.normpath(parent_dir))
+        if set_real == parent_real or os.path.dirname(set_real) != parent_real:
+            return _deny(
+                _("Backup folder {folder} is outside the selected destination {parent}.").format(
+                    folder=set_dir, parent=parent_dir
+                )
+            )
+
+    info = inspect_backup_set(set_norm)
+    if info is None:
+        return _deny(_("Folder is not a valid SeekZilla backup set: {path}").format(path=set_dir))
+
+    target = next((p for p in info["timeline"] if p.get("realpath") == pt_real), None)
+    if target is None:
+        return _deny(
+            _("Selected backup point {point} was not found in {folder}.").format(
+                point=point_path, folder=set_dir
+            )
+        )
+
+    if not target["is_root"]:
+        snap_root = snapshots_root(set_norm)
+        if snap_root is None or os.path.dirname(pt_real) != os.path.realpath(snap_root):
+            return _deny(
+                _("Snapshot {point} does not reside directly inside snapshots/ of {folder}.").format(
+                    point=point_path, folder=set_dir
+                )
+            )
+
+    if not os.access(set_norm, os.W_OK) or not os.access(
+        os.path.dirname(os.path.realpath(target["path"])), os.W_OK
+    ):
+        return _deny(_("Destination is read-only; cannot delete {path}.").format(path=target["path"]))
+
+    dependent_diffs = []
+    promote_full = None
+    rebased_diffs = []
+    renamed_set_dir = None
+
+    if target["kind"] == "diff":
+        mode = "delete_diff"
+    elif not target["is_root"]:
+        mode = "delete_snapshot_full"
+        dependent_diffs = [
+            p
+            for p in info["timeline"]
+            if p["kind"] == "diff" and p.get("base_resolved_realpath") == target["realpath"]
+        ]
+    else:
+        surviving = [
+            p
+            for p in info["timeline"]
+            if p["kind"] == "full"
+            and not p["is_root"]
+            and p.get("complete")
+            and p.get("has_ptcl_images")
+            and not truncated_image_problem(p["path"])
+        ]
+        surviving.sort(key=timeline_sort_key)
+        if surviving:
+            mode = "delete_root_promote"
+            promote_full = surviving[0]
+            dependent_diffs = [
+                p
+                for p in info["timeline"]
+                if p["kind"] == "diff" and p.get("base_resolved_realpath") == target["realpath"]
+            ]
+            rebased_diffs = [
+                p
+                for p in info["timeline"]
+                if p["kind"] == "diff" and p.get("base_resolved_realpath") == promote_full["realpath"]
+            ]
+            if not os.access(promote_full["path"], os.W_OK):
+                return _deny(
+                    _("Cannot promote read-only snapshot {path}.").format(path=promote_full["path"])
+                )
+            for rdiff in rebased_diffs:
+                if not os.access(rdiff["path"], os.W_OK):
+                    return _deny(
+                        _("Cannot update read-only differential manifest in {path}.").format(
+                            path=rdiff["path"]
+                        )
+                    )
+            renamed_set_dir = _compute_promoted_set_dir(set_norm, promote_full["name"])
+        else:
+            mode = "delete_entire_set"
+            if not os.access(os.path.dirname(set_real), os.W_OK):
+                return _deny(
+                    _("Parent folder is read-only; cannot remove {path}.").format(path=set_norm)
+                )
+            dependent_diffs = [p for p in info["timeline"] if not p["is_root"]]
+
+    for dep in dependent_diffs:
+        if os.path.islink(os.path.normpath(dep["path"])):
+            return _deny(_("Refusing to delete symbolic link: {path}").format(path=dep["path"]))
+        if not os.access(dep["path"], os.W_OK):
+            return _deny(_("Destination is read-only; cannot delete {path}.").format(path=dep["path"]))
+
+    reclaim = int(target.get("size_bytes") or 0) + sum(
+        int(d.get("size_bytes") or 0) for d in dependent_diffs
+    )
+    return {
+        "allowed": True,
+        "error": "",
+        "mode": mode,
+        "set_dir": set_norm,
+        "parent_dir": os.path.normpath(parent_dir) if parent_dir else None,
+        "target": target,
+        "dependent_diffs": dependent_diffs,
+        "promote_full": promote_full,
+        "rebased_diffs": rebased_diffs,
+        "renamed_set_dir": renamed_set_dir,
+        "total_reclaim_bytes": reclaim,
+    }
+
+
+def _cleanup_empty_snapshots_dir(set_dir: str) -> None:
+    snap_root = snapshots_root(set_dir)
+    if snap_root is not None:
+        try:
+            if not os.listdir(snap_root):
+                os.rmdir(snap_root)
+        except OSError:
+            pass
+
+
+def execute_delete_backup_point(plan: dict) -> dict:
+    """Execute a validated deletion plan created by `plan_delete_backup_point`."""
+    if not isinstance(plan, dict) or not plan.get("allowed"):
+        raise ValueError((plan or {}).get("error") or _("Deletion is not allowed."))
+
+    mode = plan["mode"]
+    set_dir = os.path.normpath(plan["set_dir"])
+    parent_dir = plan.get("parent_dir")
+    target = plan["target"]
+    dependent_diffs = list(plan.get("dependent_diffs") or [])
+
+    if os.path.islink(set_dir) or not os.path.isdir(set_dir):
+        raise ValueError(_("Invalid backup folder: {path}").format(path=set_dir))
+    if parent_dir:
+        parent_real = os.path.realpath(parent_dir)
+        set_real = os.path.realpath(set_dir)
+        if set_real == parent_real or os.path.dirname(set_real) != parent_real:
+            raise ValueError(_("Backup folder escaped destination directory."))
+
+    def _safe_rmtree(dpath: str) -> None:
+        norm = os.path.normpath(dpath)
+        if os.path.islink(norm):
+            raise ValueError(_("Refusing to delete symbolic link: {path}").format(path=norm))
+        if os.path.isdir(norm):
+            shutil.rmtree(norm)
+
+    if mode == "delete_diff":
+        _safe_rmtree(target["path"])
+        _cleanup_empty_snapshots_dir(set_dir)
+        return {
+            "ok": True,
+            "mode": mode,
+            "final_set_dir": set_dir,
+            "reclaimed_bytes": int(plan.get("total_reclaim_bytes") or 0),
+        }
+
+    if mode == "delete_snapshot_full":
+        for dep in dependent_diffs:
+            _safe_rmtree(dep["path"])
+        _safe_rmtree(target["path"])
+        _cleanup_empty_snapshots_dir(set_dir)
+        return {
+            "ok": True,
+            "mode": mode,
+            "final_set_dir": set_dir,
+            "reclaimed_bytes": int(plan.get("total_reclaim_bytes") or 0),
+        }
+
+    if mode == "delete_entire_set":
+        _safe_rmtree(set_dir)
+        return {
+            "ok": True,
+            "mode": mode,
+            "final_set_dir": None,
+            "reclaimed_bytes": int(plan.get("total_reclaim_bytes") or 0),
+        }
+
+    if mode == "delete_root_promote":
+        promote_full = plan["promote_full"]
+        promote_path = os.path.normpath(promote_full["path"])
+        rebased_diffs = list(plan.get("rebased_diffs") or [])
+        renamed_set_dir = plan.get("renamed_set_dir")
+        if os.path.islink(promote_path) or not os.path.isdir(promote_path):
+            raise ValueError(_("Promotion source folder is invalid: {path}").format(path=promote_path))
+
+        # 1. Remove diffs dependent on the deleted root Full first.
+        for dep in dependent_diffs:
+            _safe_rmtree(dep["path"])
+
+        # 2. Stage old root files into an isolated hidden trash dir inside `set_dir`.
+        trash_name = f".rz-delete-trash-{os.getpid()}"
+        trash_dir = os.path.join(set_dir, trash_name)
+        idx = 0
+        while os.path.lexists(trash_dir):
+            idx += 1
+            trash_name = f".rz-delete-trash-{os.getpid()}-{idx}"
+            trash_dir = os.path.join(set_dir, trash_name)
+        os.makedirs(trash_dir, exist_ok=False)
+
+        staged_entries = []
+        moved_from_promote = []
+        try:
+            for name in sorted(os.listdir(set_dir)):
+                if name in (SNAPSHOTS_DIRNAME, trash_name):
+                    continue
+                os.rename(os.path.join(set_dir, name), os.path.join(trash_dir, name))
+                staged_entries.append(name)
+
+            # 3. Promote next oldest complete Full's files into `set_dir`.
+            for name in sorted(os.listdir(promote_path)):
+                if name == SNAPSHOTS_DIRNAME:
+                    continue
+                dst = os.path.join(set_dir, name)
+                if os.path.lexists(dst):
+                    raise FileExistsError(_("Collision while promoting {name}").format(name=name))
+                os.rename(os.path.join(promote_path, name), dst)
+                moved_from_promote.append(name)
+        except Exception:
+            for name in moved_from_promote:
+                src_p = os.path.join(set_dir, name)
+                dst_p = os.path.join(promote_path, name)
+                if os.path.lexists(src_p) and not os.path.lexists(dst_p):
+                    try:
+                        os.rename(src_p, dst_p)
+                    except OSError:
+                        pass
+            for name in staged_entries:
+                src_t = os.path.join(trash_dir, name)
+                dst_r = os.path.join(set_dir, name)
+                if os.path.lexists(src_t) and not os.path.lexists(dst_r):
+                    try:
+                        os.rename(src_t, dst_r)
+                    except OSError:
+                        pass
+            try:
+                if os.path.isdir(trash_dir) and not os.listdir(trash_dir):
+                    os.rmdir(trash_dir)
+            except OSError:
+                pass
+            raise
+
+        final_set_dir = (
+            renamed_set_dir
+            if (renamed_set_dir and not os.path.lexists(renamed_set_dir))
+            else set_dir
+        )
+        final_set_name = os.path.basename(os.path.normpath(final_set_dir))
+
+        # 4. Rebase manifests of diffs belonging to `promote_full` BEFORE deleting trash.
+        for d in rebased_diffs:
+            manifest = _df.load_diff_manifest(d["path"])
+            if isinstance(manifest, dict):
+                manifest.setdefault("base_image", {})
+                manifest["base_image"]["relative_path"] = "../.."
+                manifest["base_image"]["suggested_dir_name"] = final_set_name
+                _df.write_diff_manifest(d["path"], manifest)
+
+        # 5. Clean empty promoted snapshot folder, empty snapshots/, trash, and rename root.
+        try:
+            if not os.listdir(promote_path):
+                os.rmdir(promote_path)
+        except OSError:
+            pass
+        _cleanup_empty_snapshots_dir(set_dir)
+        _safe_rmtree(trash_dir)
+        if final_set_dir != set_dir and not os.path.lexists(final_set_dir):
+            os.rename(set_dir, final_set_dir)
+
+        return {
+            "ok": True,
+            "mode": mode,
+            "final_set_dir": final_set_dir,
+            "reclaimed_bytes": int(plan.get("total_reclaim_bytes") or 0),
+        }
+
+    raise ValueError(_("Unknown deletion mode: {mode}").format(mode=str(mode)))

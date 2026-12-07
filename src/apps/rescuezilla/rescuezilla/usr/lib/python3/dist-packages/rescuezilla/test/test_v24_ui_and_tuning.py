@@ -281,6 +281,25 @@ class UiVisualsTest(unittest.TestCase):
                         self.assertLessEqual(abs(g - bg_g), 2, (mode, i, x, y, (r, g, b)))
                         self.assertLessEqual(abs(r - bg_r), 2, (mode, i, x, y, (r, g, b)))
 
+    def test_branch_bus_widget_draws_cleanly(self):
+        cairo_mod = ui_visuals.cairo
+        if cairo_mod is None:
+            self.skipTest("cairo unavailable")
+        width, height = 280, 20
+        surf = cairo_mod.ImageSurface(cairo_mod.FORMAT_ARGB32, width, height)
+        ctx = cairo_mod.Context(surf)
+        ui_visuals._draw_branch_bus(
+            ctx,
+            float(width),
+            float(height),
+            140.0,
+            [60.0, 220.0],
+            active_index=1,
+            active_color=(0.02, 0.59, 0.41),
+        )
+        self.assertFalse(ctx.has_current_point())
+        surf.flush()
+
 
 class FastScanAndTimelineSelectionTest(unittest.TestCase):
     def test_image_folder_query_skips_split_siblings_after_parts(self):
@@ -572,6 +591,225 @@ class FastScanAndTimelineSelectionTest(unittest.TestCase):
             lbl.set_text.assert_called_with(td)
             self.assertEqual(dummy.image_folder_query.query_path, td)
             self.assertEqual(len(idle_calls), 1)
+
+    def test_step4_css_specificity_order(self):
+        import handler as handler_mod
+
+        css = handler_mod.SEEKZILLA_STEP4_CSS
+        for base_cls in (".rz-tl-block", ".rz-tl-rp-node"):
+            for state_cls in (".rz-tl-base ", ".rz-tl-base-green", ".rz-tl-selected"):
+                self.assertLess(
+                    css.index(base_cls),
+                    css.index(state_cls),
+                    f"{state_cls} must follow {base_cls} in CSS cascade",
+                )
+
+    def test_group_timeline_by_full_base_interleaved_and_orphan(self):
+        import backup_set
+
+        f1 = {"path": "/set", "realpath": "/set", "kind": "full", "is_root": True, "display_time": "2026-12-01 10:00"}
+        d1 = {"path": "/set/snapshots/d1", "realpath": "/set/snapshots/d1", "kind": "diff", "base_resolved_realpath": "/set"}
+        f2 = {"path": "/set/snapshots/f2", "realpath": "/set/snapshots/f2", "kind": "full", "is_root": False}
+        d2 = {"path": "/set/snapshots/d2", "realpath": "/set/snapshots/d2", "kind": "diff", "base_resolved_realpath": "/set"}
+        d3 = {"path": "/set/snapshots/d3", "realpath": "/set/snapshots/d3", "kind": "diff", "base_resolved_realpath": "/set/snapshots/f2"}
+        d_orphan = {"path": "/set/snapshots/do", "realpath": "/set/snapshots/do", "kind": "diff", "base_resolved_realpath": "/set/snapshots/missing"}
+
+        groups = backup_set.group_timeline_by_full_base([f1, d1, f2, d2, d3, d_orphan])
+        self.assertEqual(len(groups), 3)
+        self.assertEqual(groups[0]["label"], "F1")
+        self.assertIs(groups[0]["full"], f1)
+        self.assertEqual(groups[0]["diffs"], [d1, d2])
+        self.assertEqual(groups[1]["label"], "F2")
+        self.assertIs(groups[1]["full"], f2)
+        self.assertEqual(groups[1]["diffs"], [d3])
+        self.assertEqual(groups[2]["label"], "?")
+        self.assertIsNone(groups[2]["full"])
+        self.assertEqual(groups[2]["diffs"], [d_orphan])
+
+    @staticmethod
+    def _write_fake_full(folder, parts=("sda1",), disk="sda"):
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "parts"), "w", encoding="utf-8") as fh:
+            fh.write("\n".join(parts) + "\n")
+        with open(os.path.join(folder, "disk"), "w", encoding="utf-8") as fh:
+            fh.write(disk + "\n")
+        with open(os.path.join(folder, "Info-img-id.txt"), "w", encoding="utf-8") as fh:
+            fh.write("ok\n")
+        for p in parts:
+            with open(os.path.join(folder, f"{p}.ext4-ptcl-img.zst.aa"), "wb") as fh:
+                fh.write(b"fake-ptcl-" + p.encode())
+            with open(os.path.join(folder, f"Info-bhash-{p}.rzbhash"), "wb") as fh:
+                fh.write(b"BHASH")
+
+    @staticmethod
+    def _write_fake_diff(diff_dir, base_rel, base_suggested, parts=("sda1",), disk="sda"):
+        import diff_format
+
+        os.makedirs(diff_dir, exist_ok=True)
+        with open(os.path.join(diff_dir, "parts"), "w", encoding="utf-8") as fh:
+            fh.write("\n".join(parts) + "\n")
+        with open(os.path.join(diff_dir, "disk"), "w", encoding="utf-8") as fh:
+            fh.write(disk + "\n")
+        with open(os.path.join(diff_dir, "Info-img-id.txt"), "w", encoding="utf-8") as fh:
+            fh.write("ok\n")
+        manifest_parts = {}
+        for p in parts:
+            manifest_parts[p] = diff_format.make_partition_entry(
+                short_part=p,
+                fs="ext4",
+                compression="zstd",
+                base_bhash_sha256=b"\x11" * 32,
+            )
+            with open(os.path.join(diff_dir, f"{p}.ext4-rzdiff-img.zst.aa"), "wb") as fh:
+                fh.write(b"DIFF")
+            with open(os.path.join(diff_dir, diff_format.get_diff_meta_filename(p, "ext4")), "wb") as fh:
+                fh.write(b"META")
+        manifest = diff_format.make_manifest(
+            base_relative_path=base_rel,
+            base_suggested_dir_name=base_suggested,
+            partitions=manifest_parts,
+        )
+        diff_format.write_diff_manifest(diff_dir, manifest)
+
+    def test_delete_single_diff_preserves_full_and_siblings(self):
+        import tempfile
+        import backup_set
+
+        with tempfile.TemporaryDirectory() as td:
+            set_dir = os.path.join(td, "2026-12-01-1000-img-seekzilla")
+            self._write_fake_full(set_dir)
+            d1 = os.path.join(set_dir, "snapshots", "2026-12-02-1000-diff")
+            d2 = os.path.join(set_dir, "snapshots", "2026-12-03-1000-diff")
+            self._write_fake_diff(d1, "../..", os.path.basename(set_dir))
+            self._write_fake_diff(d2, "../..", os.path.basename(set_dir))
+
+            plan = backup_set.plan_delete_backup_point(set_dir, d1, parent_dir=td)
+            self.assertTrue(plan["allowed"], plan.get("error"))
+            self.assertEqual(plan["mode"], "delete_diff")
+            self.assertEqual(plan["dependent_diffs"], [])
+            res = backup_set.execute_delete_backup_point(plan)
+            self.assertTrue(res["ok"])
+            self.assertFalse(os.path.exists(d1))
+            self.assertTrue(os.path.isdir(set_dir))
+            self.assertTrue(os.path.isdir(d2))
+
+    def test_delete_snapshot_full_without_and_with_dependent_diffs(self):
+        import tempfile
+        import backup_set
+
+        with tempfile.TemporaryDirectory() as td:
+            set_dir = os.path.join(td, "2026-12-01-1000-img-seekzilla")
+            self._write_fake_full(set_dir)
+            f2 = os.path.join(set_dir, "snapshots", "2026-12-02-1000-full")
+            f3 = os.path.join(set_dir, "snapshots", "2026-12-03-1000-full")
+            d3 = os.path.join(set_dir, "snapshots", "2026-12-04-1000-diff")
+            self._write_fake_full(f2)
+            self._write_fake_full(f3)
+            self._write_fake_diff(d3, "../2026-12-03-1000-full", "2026-12-03-1000-full")
+
+            # Standalone snapshot Full with 0 dependents
+            plan_f2 = backup_set.plan_delete_backup_point(set_dir, f2, parent_dir=td)
+            self.assertTrue(plan_f2["allowed"])
+            self.assertEqual(plan_f2["mode"], "delete_snapshot_full")
+            self.assertEqual(plan_f2["dependent_diffs"], [])
+            backup_set.execute_delete_backup_point(plan_f2)
+            self.assertFalse(os.path.exists(f2))
+            self.assertTrue(os.path.isdir(f3))
+            self.assertTrue(os.path.isdir(d3))
+
+            # Snapshot Full with 1 dependent Diff -> both removed, root kept
+            plan_f3 = backup_set.plan_delete_backup_point(set_dir, f3, parent_dir=td)
+            self.assertTrue(plan_f3["allowed"])
+            self.assertEqual(plan_f3["mode"], "delete_snapshot_full")
+            self.assertEqual([d["path"] for d in plan_f3["dependent_diffs"]], [d3])
+            backup_set.execute_delete_backup_point(plan_f3)
+            self.assertFalse(os.path.exists(f3))
+            self.assertFalse(os.path.exists(d3))
+            self.assertTrue(os.path.isdir(set_dir))
+            self.assertFalse(os.path.exists(os.path.join(set_dir, "snapshots")))
+
+    def test_delete_root_full_promotes_next_full_and_rebases_diffs(self):
+        import tempfile
+        import backup_set
+        import diff_format
+
+        with tempfile.TemporaryDirectory() as td:
+            set_dir = os.path.join(td, "2026-12-01-1000-img-seekzilla")
+            self._write_fake_full(set_dir)
+            d1 = os.path.join(set_dir, "snapshots", "2026-12-02-1000-diff")
+            f2 = os.path.join(set_dir, "snapshots", "2026-12-05-1200-full")
+            d2 = os.path.join(set_dir, "snapshots", "2026-12-06-1500-diff")
+            self._write_fake_diff(d1, "../..", os.path.basename(set_dir))
+            self._write_fake_full(f2)
+            self._write_fake_diff(d2, "../2026-12-05-1200-full", "2026-12-05-1200-full")
+
+            plan = backup_set.plan_delete_backup_point(set_dir, set_dir, parent_dir=td)
+            self.assertTrue(plan["allowed"], plan.get("error"))
+            self.assertEqual(plan["mode"], "delete_root_promote")
+            self.assertEqual(os.path.basename(plan["promote_full"]["path"]), "2026-12-05-1200-full")
+            self.assertEqual([d["path"] for d in plan["dependent_diffs"]], [d1])
+            self.assertEqual([d["path"] for d in plan["rebased_diffs"]], [d2])
+            expected_promoted = os.path.join(td, "2026-12-05-1200-img-seekzilla")
+            self.assertEqual(plan["renamed_set_dir"], expected_promoted)
+
+            res = backup_set.execute_delete_backup_point(plan)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["final_set_dir"], expected_promoted)
+            self.assertFalse(os.path.exists(set_dir))
+            self.assertTrue(os.path.isdir(expected_promoted))
+            new_d2 = os.path.join(expected_promoted, "snapshots", "2026-12-06-1500-diff")
+            self.assertTrue(os.path.isdir(new_d2))
+            self.assertFalse(os.path.exists(os.path.join(expected_promoted, "snapshots", "2026-12-05-1200-full")))
+
+            rebased_manifest = diff_format.load_diff_manifest(new_d2)
+            self.assertEqual(rebased_manifest["base_image"]["relative_path"], "../..")
+            self.assertEqual(
+                rebased_manifest["base_image"]["suggested_dir_name"],
+                "2026-12-05-1200-img-seekzilla",
+            )
+            info = backup_set.inspect_backup_set(expected_promoted)
+            self.assertIsNotNone(info)
+            self.assertEqual(info["snapshot_count"], 2)
+            self.assertEqual(info["full_count"], 1)
+            self.assertEqual(info["diff_count"], 1)
+
+    def test_delete_last_root_full_deletes_entire_set(self):
+        import tempfile
+        import backup_set
+
+        with tempfile.TemporaryDirectory() as td:
+            set_dir = os.path.join(td, "2026-12-01-1000-img-seekzilla")
+            self._write_fake_full(set_dir)
+            d1 = os.path.join(set_dir, "snapshots", "2026-12-02-1000-diff")
+            self._write_fake_diff(d1, "../..", os.path.basename(set_dir))
+
+            plan = backup_set.plan_delete_backup_point(set_dir, set_dir, parent_dir=td)
+            self.assertTrue(plan["allowed"])
+            self.assertEqual(plan["mode"], "delete_entire_set")
+            res = backup_set.execute_delete_backup_point(plan)
+            self.assertTrue(res["ok"])
+            self.assertIsNone(res["final_set_dir"])
+            self.assertFalse(os.path.exists(set_dir))
+
+    def test_delete_rejects_symlink_and_outside_parent_dir(self):
+        import tempfile
+        import backup_set
+
+        with tempfile.TemporaryDirectory() as td:
+            parent_a = os.path.join(td, "a")
+            parent_b = os.path.join(td, "b")
+            os.makedirs(parent_a)
+            os.makedirs(parent_b)
+            set_dir = os.path.join(parent_a, "2026-12-01-1000-img-seekzilla")
+            self._write_fake_full(set_dir)
+            sym_set = os.path.join(parent_a, "2026-12-01-1000-sym-seekzilla")
+            os.symlink(set_dir, sym_set)
+
+            bad_outside = backup_set.plan_delete_backup_point(set_dir, set_dir, parent_dir=parent_b)
+            self.assertFalse(bad_outside["allowed"])
+
+            bad_sym = backup_set.plan_delete_backup_point(sym_set, sym_set, parent_dir=parent_a)
+            self.assertFalse(bad_sym["allowed"])
 
 
 if __name__ == "__main__":

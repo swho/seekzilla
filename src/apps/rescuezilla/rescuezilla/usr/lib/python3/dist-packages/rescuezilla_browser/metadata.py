@@ -864,6 +864,52 @@ class BackupSetGroup:
     def latest_image(self) -> RescuezillaImage:
         return self.points[-1]
 
+    @property
+    def disk_summary(self) -> str:
+        latest = self.latest_image
+        model = str(getattr(latest, "disk_model", "") or "").strip()
+        size = str(getattr(latest, "disk_size_text", "") or "").strip()
+        if model and size:
+            return f"{model} ({size})"
+        return model or size
+
+
+def group_backup_set_by_full_base(grp: BackupSetGroup) -> list[dict]:
+    """依各完整基準歸類同一備份集的時間點（上排完整、下排直接差異，不串接差異→差異）。"""
+    points = list(getattr(grp, "points", ()) or ())
+    groups: list[dict] = []
+    by_real: dict[str, dict] = {}
+    for pt in points:
+        if not getattr(pt, "is_diff", False):
+            idx = len(groups) + 1
+            item = {"index": idx, "label": f"F{idx}", "full": pt, "diffs": []}
+            groups.append(item)
+            path_obj = getattr(pt, "path", None)
+            if path_obj is not None:
+                by_real[os.path.realpath(os.fspath(path_obj))] = item
+
+    orphan_diffs: list[RescuezillaImage] = []
+    for pt in points:
+        if not getattr(pt, "is_diff", False):
+            continue
+        bdir = next(
+            (
+                getattr(p, "diff_base_dir", None)
+                for p in getattr(pt, "partitions", ())
+                if getattr(p, "diff_base_dir", None) is not None
+            ),
+            None,
+        )
+        matched = by_real.get(os.path.realpath(os.fspath(bdir))) if bdir is not None else None
+        if matched is not None:
+            matched["diffs"].append(pt)
+        else:
+            orphan_diffs.append(pt)
+
+    if orphan_diffs:
+        groups.append({"index": None, "label": "?", "full": None, "diffs": orphan_diffs})
+    return groups
+
 
 def _image_chronological_key(img: RescuezillaImage) -> tuple[str, str]:
     m = re.match(r"^(\d{4}-\d{2}-\d{2})-(\d{4})(?:-(\d{2}))?", img.name or "")

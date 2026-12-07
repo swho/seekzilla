@@ -9,8 +9,8 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import QThread, Qt, QTimer
-from PyQt6.QtGui import QBrush, QColor
+from PyQt6.QtCore import QPoint, QPointF, QThread, Qt, QTimer
+from PyQt6.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -59,6 +60,7 @@ from ..metadata import (
     BackupSetGroup,
     PartitionInfo,
     RescuezillaImage,
+    group_backup_set_by_full_base,
     group_images_into_backup_sets,
 )
 from ..recovery import (
@@ -80,6 +82,65 @@ from .workers import (
     ScanSourceWorker,
     SelectionScanWorker,
 )
+
+
+class _BranchBusWidget(QWidget):
+    """繪製單層正交分枝線：由上方完整卡直連下方每個差異卡（絕不畫差異→差異）。"""
+
+    def __init__(self, full_btn: QPushButton, child_btns: list[QPushButton], parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._full_btn = full_btn
+        self._child_btns = list(child_btns)
+        self._active_index: Optional[int] = None
+        self.setFixedHeight(20)
+
+    def set_active_index(self, idx: Optional[int]) -> None:
+        self._active_index = idx
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # type: ignore[override]
+        if not self._child_btns:
+            return
+        w = max(2, self.width())
+        h = max(6, self.height())
+        fx_pt = self._full_btn.mapTo(self, QPoint(self._full_btn.width() // 2, 0))
+        fx = float(fx_pt.x()) if self._full_btn.width() > 1 else w / 2.0
+        cxs: list[float] = []
+        for idx, btn in enumerate(self._child_btns):
+            if btn.width() > 1:
+                cxs.append(float(btn.mapTo(self, QPoint(btn.width() // 2, 0)).x()))
+            else:
+                cxs.append(w * (idx + 0.5) / max(1, len(self._child_btns)))
+
+        bus_y = 8.0
+        head_y = float(h - 5)
+        tip_y = float(h - 1)
+        min_x = min([fx] + cxs)
+        max_x = max([fx] + cxs)
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        gray = QColor("#94a3b8")
+        p.setPen(QPen(gray, 1.5))
+        p.setBrush(gray)
+        p.drawLine(QPointF(fx, 0.0), QPointF(fx, bus_y))
+        if max_x - min_x > 0.5:
+            p.drawLine(QPointF(min_x, bus_y), QPointF(max_x, bus_y))
+        for cx in cxs:
+            p.drawLine(QPointF(cx, bus_y), QPointF(cx, head_y))
+            p.drawPolygon(QPolygonF([QPointF(cx - 3.5, head_y), QPointF(cx + 3.5, head_y), QPointF(cx, tip_y)]))
+
+        if isinstance(self._active_index, int) and 0 <= self._active_index < len(cxs):
+            acx = cxs[self._active_index]
+            emerald = QColor("#059669")
+            p.setPen(QPen(emerald, 2.2))
+            p.setBrush(emerald)
+            p.drawLine(QPointF(fx, 0.0), QPointF(fx, bus_y))
+            if abs(acx - fx) > 0.5:
+                p.drawLine(QPointF(min(fx, acx), bus_y), QPointF(max(fx, acx), bus_y))
+            p.drawLine(QPointF(acx, bus_y), QPointF(acx, head_y))
+            p.drawPolygon(QPolygonF([QPointF(acx - 4.0, head_y), QPointF(acx + 4.0, head_y), QPointF(acx, tip_y)]))
 
 
 class MainWindow(QMainWindow):
@@ -107,6 +168,7 @@ class MainWindow(QMainWindow):
         self._image_groups: list[BackupSetGroup] = []
         self._current_group: Optional[BackupSetGroup] = None
         self._timeline_buttons: dict[str, QPushButton] = {}
+        self._timeline_buses: list[tuple[_BranchBusWidget, list[str]]] = []
         self._current_image: Optional[RescuezillaImage] = None
         self._current_session: Optional[PartitionSession] = None
 
@@ -273,13 +335,15 @@ class MainWindow(QMainWindow):
 
         # 1.5 時間軸（點選時間點即時切換下方的磁區與檔案樹）
         self._timeline_box = QGroupBox("時間軸（點擊時間點切換瀏覽，由舊到新）")
+        self._timeline_box.setMinimumWidth(120)
         tl_outer = QVBoxLayout(self._timeline_box)
         tl_outer.setContentsMargins(6, 4, 6, 4)
         self._timeline_scroll = QScrollArea()
+        self._timeline_scroll.setMinimumWidth(120)
         self._timeline_scroll.setWidgetResizable(True)
         self._timeline_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._timeline_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self._timeline_scroll.setFixedHeight(66)
+        self._timeline_scroll.setFixedHeight(148)
         self._timeline_inner = QWidget()
         self._timeline_layout = QHBoxLayout(self._timeline_inner)
         self._timeline_layout.setContentsMargins(2, 2, 2, 2)
@@ -340,7 +404,7 @@ class MainWindow(QMainWindow):
         part_layout.addLayout(part_btn_row2)
 
         left_split.addWidget(part_box)
-        left_split.setSizes([155, 92, 390])
+        left_split.setSizes([130, 178, 330])
 
         # === 右側：檔案樹與復原控制 ===
         right_panel = QWidget()
@@ -703,6 +767,7 @@ class MainWindow(QMainWindow):
             if w is not None:
                 w.deleteLater()
         self._timeline_buttons.clear()
+        self._timeline_buses.clear()
         grp = self._current_group
         if grp is None or not grp.points:
             self._timeline_box.setTitle("時間軸（點擊時間點切換瀏覽，由舊到新）")
@@ -710,28 +775,93 @@ class MainWindow(QMainWindow):
             self._timeline_layout.addStretch()
             return
 
-        self._timeline_box.setTitle(f"時間軸：{grp.display_name}（共 {grp.point_count} 個時間點，由舊到新，點擊切換）")
-        for i, pt in enumerate(grp.points):
-            if i > 0:
-                arr = QLabel("→")
-                arr.setStyleSheet("color: #64748b; font-weight: bold;")
-                self._timeline_layout.addWidget(arr)
-            tag = "[差異]" if pt.is_diff else ("[初始完整]" if i == 0 else "[完整]")
-            sz = format_bytes(sum(getattr(p, "compressed_bytes", 0) or 0 for p in getattr(pt, "partitions", ())))
-            time_short = pt.created_at[5:] if len(pt.created_at) >= 16 else (pt.created_at or pt.name)
-            btn = QPushButton(f"{time_short}\n{tag} · {sz}")
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setMinimumHeight(44)
-            tip = f"{pt.path}\n建立時間：{pt.created_at}\n類型：{'差異映像' if pt.is_diff else '完整映像'}"
-            if pt.is_diff and pt.diff_base_name:
-                tip += f"\n基準映像：{pt.diff_base_name}"
-            btn.setToolTip(tip)
-            btn.clicked.connect(lambda _chk=False, img=pt: self._select_timeline_image(img))
-            key = os.path.realpath(os.fspath(pt.path))
-            self._timeline_buttons[key] = btn
-            self._timeline_layout.addWidget(btn)
+        disk_txt = getattr(grp, "disk_summary", "") or ""
+        title_target = f"{disk_txt} · {grp.display_name}" if disk_txt else grp.display_name
+        short_target = disk_txt or grp.display_name
+        if len(short_target) > 36:
+            short_target = short_target[:35] + "…"
+        self._timeline_box.setTitle(f"時間軸：{short_target}（{grp.point_count} 個時間點）")
+        self._timeline_box.setToolTip(
+            f"備份集：{title_target}\n上排為完整備份、下排為直接差異分枝（由舊到新，點擊切換瀏覽）"
+        )
+        clusters = group_backup_set_by_full_base(grp)
+        for gidx, cl in enumerate(clusters):
+            if gidx > 0:
+                div = QLabel("▸")
+                div.setStyleSheet("color: #64748b; font-weight: bold; padding: 0 2px;")
+                self._timeline_layout.addWidget(div)
+
+            frame = QFrame()
+            frame.setFrameShape(QFrame.Shape.StyledPanel)
+            frame.setStyleSheet(
+                "QFrame { border: 1px solid #cbd5e1; border-radius: 6px; background-color: #f8fafc; }"
+            )
+            glay = QVBoxLayout(frame)
+            glay.setContentsMargins(6, 5, 6, 5)
+            glay.setSpacing(2)
+
+            fpt = cl.get("full")
+            dpts: list[RescuezillaImage] = list(cl.get("diffs") or [])
+            cl_label = str(cl.get("label") or "?")
+            full_btn: Optional[QPushButton] = None
+
+            if fpt is not None:
+                tag = "[初始完整]" if gidx == 0 else "[完整]"
+                sz = format_bytes(sum(getattr(p, "compressed_bytes", 0) or 0 for p in getattr(fpt, "partitions", ())))
+                t_short = fpt.created_at[5:] if len(fpt.created_at) >= 16 else (fpt.created_at or fpt.name)
+                full_btn = QPushButton(f"● {cl_label} · {t_short}\n{tag} · {sz}")
+                full_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                full_btn.setMinimumHeight(40)
+                full_btn.setToolTip(f"{fpt.path}\n建立時間：{fpt.created_at}\n類型：完整映像（點擊切換瀏覽）")
+                full_btn.clicked.connect(lambda _chk=False, img=fpt: self._select_timeline_image(img))
+                self._timeline_buttons[os.path.realpath(os.fspath(fpt.path))] = full_btn
+                frow = QHBoxLayout()
+                frow.setContentsMargins(0, 0, 0, 0)
+                frow.addStretch()
+                frow.addWidget(full_btn)
+                frow.addStretch()
+                glay.addLayout(frow)
+
+            if dpts:
+                child_btns: list[QPushButton] = []
+                child_keys: list[str] = []
+                drow = QHBoxLayout()
+                drow.setContentsMargins(0, 0, 0, 0)
+                drow.setSpacing(6)
+                drow.addStretch()
+                for dpt in dpts:
+                    sz = format_bytes(sum(getattr(p, "compressed_bytes", 0) or 0 for p in getattr(dpt, "partitions", ())))
+                    t_short = dpt.created_at[5:] if len(dpt.created_at) >= 16 else (dpt.created_at or dpt.name)
+                    base_note = f"基準 {cl_label}" if cl_label != "?" else (f"基準 {dpt.diff_base_name}" if dpt.diff_base_name else "差異")
+                    dbtn = QPushButton(f"▲ {t_short}\n[差異] · {base_note} · {sz}")
+                    dbtn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    dbtn.setMinimumHeight(40)
+                    tip = f"{dpt.path}\n建立時間：{dpt.created_at}\n類型：差異映像"
+                    if dpt.diff_base_name:
+                        tip += f"\n基準映像：{dpt.diff_base_name}"
+                    dbtn.setToolTip(tip)
+                    dbtn.clicked.connect(lambda _chk=False, img=dpt: self._select_timeline_image(img))
+                    dkey = os.path.realpath(os.fspath(dpt.path))
+                    self._timeline_buttons[dkey] = dbtn
+                    child_btns.append(dbtn)
+                    child_keys.append(dkey)
+                    drow.addWidget(dbtn)
+                drow.addStretch()
+
+                if full_btn is not None:
+                    bus = _BranchBusWidget(full_btn, child_btns, frame)
+                    glay.addWidget(bus)
+                    self._timeline_buses.append((bus, child_keys))
+                glay.addLayout(drow)
+
+            self._timeline_layout.addWidget(frame)
         self._timeline_layout.addStretch()
         self._update_browser_timeline_styles()
+        QTimer.singleShot(0, self._repaint_timeline_buses)
+
+    def _repaint_timeline_buses(self) -> None:
+        for bus, _keys in self._timeline_buses:
+            bus.update()
 
     def _update_browser_timeline_styles(self) -> None:
         cur_real = os.path.realpath(os.fspath(self._current_image.path)) if self._current_image else ""
@@ -756,13 +886,15 @@ class MainWindow(QMainWindow):
             elif base_real and key == base_real:
                 btn.setStyleSheet(
                     "QPushButton { border: 2px solid #059669; border-radius: 5px; "
-                    "background-color: #dcfce7; color: #14532d; padding: 3px 8px; }"
+                    "background-color: #dcfce7; color: #14532d; font-weight: bold; padding: 3px 8px; }"
                 )
             else:
                 btn.setStyleSheet(
                     "QPushButton { border: 1px solid #94a3b8; border-radius: 5px; "
-                    "background-color: #f8fafc; color: #0f172a; padding: 3px 8px; }"
+                    "background-color: #ffffff; color: #0f172a; padding: 3px 8px; }"
                 )
+        for bus, child_keys in self._timeline_buses:
+            bus.set_active_index(child_keys.index(cur_real) if cur_real in child_keys else None)
 
     def _select_timeline_image(self, img: RescuezillaImage) -> None:
         self._current_image = img

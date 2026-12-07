@@ -2361,3 +2361,193 @@ msgstr "點擊改以此完整備份點作為下次差異備份基準"
 
 msgid "1-hop differential: click to select this snapshot's Full base (choose Full to create a new standalone Full point)"
 msgstr "單層差異架構：點擊改選此快照所屬完整基準（若需新的基準請選擇完整備份）"
+
+msgid "backup folder"
+msgstr "備份資料夾"
+
+msgid "backup point"
+msgstr "備份時間點"
+
+msgid "destination folder"
+msgstr "目的資料夾"
+
+msgid "Invalid {label} path."
+msgstr "無效的{label}路徑。"
+
+msgid "{label} is a symbolic link and cannot be modified: {path}"
+msgstr "{label}是符號連結，基於安全無法修改：{path}"
+
+msgid "{label} folder no longer exists: {path}"
+msgstr "{label}資料夾已不存在：{path}"
+
+msgid "Deletion is not allowed."
+msgstr "不允許執行刪除作業。"
+
+msgid "Backup folder escaped destination directory."
+msgstr "備份資料夾路徑已超出目的目錄範圍。"
+
+msgid "Unknown deletion mode: {mode}"
+msgstr "未知的刪除模式：{mode}"
+
+msgid "Cannot delete a mount point or root directory: {path}"
+msgstr "不可刪除掛載點或根目錄：{path}"
+
+msgid "Folder is not a valid SeekZilla backup set: {path}"
+msgstr "資料夾並非有效的 SeekZilla 備份集：{path}"
+
+msgid "Selected backup point {point} was not found in {folder}."
+msgstr "在 {folder} 中找不到所選的備份時間點 {point}。"
+
+msgid "Destination is read-only; cannot delete {path}."
+msgstr "目的磁碟為唯讀狀態，無法刪除 {path}。"
+
+msgid "Invalid backup folder: {path}"
+msgstr "無效的備份資料夾：{path}"
+
+msgid "Backup folder {folder} is outside the selected destination {parent}."
+msgstr "備份資料夾 {folder} 不在所選目的目錄 {parent} 內。"
+
+msgid "Snapshot {point} does not reside directly inside snapshots/ of {folder}."
+msgstr "快照 {point} 未直接位於 {folder} 的 snapshots/ 目錄下。"
+
+msgid "Refusing to delete symbolic link: {path}"
+msgstr "拒絕刪除符號連結：{path}"
+
+msgid "Promotion source folder is invalid: {path}"
+msgstr "要升級為新根目錄的完整備份資料夾無效：{path}"
+
+msgid "Cannot promote read-only snapshot {path}."
+msgstr "快照 {path} 為唯讀狀態，無法升級為根目錄。"
+
+msgid "Parent folder is read-only; cannot remove {path}."
+msgstr "上層目錄為唯讀狀態，無法移除 {path}。"
+
+msgid "Collision while promoting {name}"
+msgstr "升級為根目錄時檔案 {name} 發生名稱衝突"
+
+msgid "Cannot update read-only differential manifest in {path}."
+msgstr "{path} 中的差異備份清單為唯讀狀態，無法更新。"
+
+msgid "Deleting selected backup point…"
+msgstr "正在刪除選取的備份時間點…"
+
+msgid "Delete this Differential backup point?"
+msgstr "確定要刪除此差異備份時間點？"
+
+msgid "Delete"
+msgstr "刪除"
+
+msgid "1-hop differential rule: a Differential backup cannot be based on another Differential ({date}). Click a Full point above to switch base, or click × to delete it."
+msgstr "單層差異規則：差異備份不能接在另一個差異（{date}）之後。請點擊上方的完整節點切換基準，或點擊 × 將其刪除。"
+
+msgid "Delete this Full backup point?"
+msgstr "確定要刪除此完整備份時間點？"
+
+msgid "This cannot be undone."
+msgstr "此操作無法復原。"
+
+msgid "Deleted backup point (freed {size})."
+msgstr "已刪除備份時間點（釋放 {size}）。"
+
+msgid "Full (new standalone base)"
+msgstr "完整（新獨立基準）"
+
+msgid "(click a Full point to switch base; click × to delete)"
+msgstr "（點擊完整節點可切換基準；點擊 × 可刪除）"
+
+msgid "(click × to delete a point)"
+msgstr "（點擊 × 可刪除單一時間點）"
+
+msgid "Cannot delete this backup point."
+msgstr "無法刪除此備份時間點。"
+
+msgid ""
+"Point to delete: {date} [Differential]\n"
+"In folder: {folder}\n"
+"Space freed: {size}\n"
+"\n"
+"No other backup point depends on this Differential snapshot."
+msgstr ""
+"將刪除時間點：{date}［差異］\n"
+"所屬資料夾：{folder}\n"
+"預計釋放空間：{size}\n"
+"\n"
+"沒有其他備份時間點依賴此差異快照。"
+
+msgid "Delete the Initial Full and promote the next Full?"
+msgstr "確定刪除初始完整備份，並由下一個完整備份遞補嗎？"
+
+msgid "Delete the entire backup folder?"
+msgstr "確定要刪除整個備份資料夾？"
+
+msgid "Delete failed: {err}"
+msgstr "刪除失敗：{err}"
+
+msgid "Delete this backup point from disk…"
+msgstr "從磁碟刪除此備份時間點…"
+
+msgid "Could not delete backup point: {err}"
+msgstr "無法刪除備份時間點：{err}"
+
+msgid "Base {label}"
+msgstr "基準 {label}"
+
+msgid ""
+"Full point to delete: {date}\n"
+"The following {count} Differential snapshot(s) depend directly on it and will also be deleted:\n"
+"{deps}\n"
+"Total space freed: {size}"
+msgstr ""
+"將刪除完整時間點：{date}\n"
+"以下 {count} 個直接依賴它的差異快照也會一併刪除：\n"
+"{deps}\n"
+"預計共釋放空間：{size}"
+
+msgid ""
+"Full point to delete: {date}\n"
+"In folder: {folder}\n"
+"Space freed: {size}\n"
+"\n"
+"No Differential snapshot depends on it."
+msgstr ""
+"將刪除完整時間點：{date}\n"
+"所屬資料夾：{folder}\n"
+"預計釋放空間：{size}\n"
+"\n"
+"沒有差異快照依賴它。"
+
+msgid ""
+"Initial Full to delete: {date}{dep_note}\n"
+"Next complete Full ({prom}) and its Differential snapshots will be preserved and promoted to become the new root of the backup folder.\n"
+"Space freed: {size}"
+msgstr ""
+"將刪除初始完整時間點：{date}{dep_note}\n"
+"下一個完整時間點（{prom}）與其差異快照將保留，並升級為此備份資料夾的新根目錄。\n"
+"預計釋放空間：{size}"
+
+msgid ""
+"{date} is the only complete Full backup in {folder}.\n"
+"Deleting it will permanently delete the entire backup folder and all {count} snapshot(s) inside it.\n"
+"Total space freed: {size}"
+msgstr ""
+"{date} 是 {folder} 中唯一的完整備份。\n"
+"刪除它將會永久刪除整個備份資料夾及其中所有 {count} 個快照。\n"
+"預計共釋放空間：{size}"
+
+msgid ""
+"\n"
+"The following {count} Differential snapshot(s) based on it will also be deleted:\n"
+"{deps}"
+msgstr ""
+"\n"
+"以下 {count} 個以它為基準的差異快照也會一併刪除：\n"
+"{deps}"
+
+msgid "Differential · Base {label}"
+msgstr "差異 · 基準 {label}"
+
+msgid "1-hop differential of {label} (click × to delete this point)"
+msgstr "以 {label} 為基準的單層差異（點擊 × 可刪除此時間點）"
+
+msgid "A backup point deletion is currently in progress. Please wait for it to finish."
+msgstr "目前正在刪除備份時間點，請稍候完成。"
