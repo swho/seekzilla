@@ -537,6 +537,42 @@ class FastScanAndTimelineSelectionTest(unittest.TestCase):
         main_win.set_sensitive.assert_not_called()
         dummy._apply_backup_set_scan_result.assert_not_called()
 
+    def test_start_backup_set_fast_scan_executes_without_missing_imports(self):
+        import tempfile
+        import handler as handler_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            lbl = mock.MagicMock()
+            main_win = mock.MagicMock()
+            dummy = mock.MagicMock()
+            dummy._bset_scan_gen = 0
+            dummy._bset_fast_scan_popup = None
+            dummy.image_folder_query = mock.MagicMock()
+            dummy.drive_query = mock.MagicMock(drive_state={})
+            dummy.partitions_to_backup_by_drive = {}
+            dummy._get_backup_drive_keys.return_value = ["/dev/sda"]
+            dummy._get_builder_object.side_effect = (
+                lambda name: lbl if name == "backup_folder_label" else (main_win if name == "main_window" else None)
+            )
+            finished = __import__("threading").Event()
+            idle_calls = []
+
+            def fake_idle_add(fn, *args):
+                idle_calls.append((fn, args))
+                finished.set()
+
+            popup_inst = mock.MagicMock()
+            with (
+                mock.patch.object(handler_mod, "PleaseWaitModalPopup", return_value=popup_inst),
+                mock.patch.object(handler_mod.GLib, "idle_add", side_effect=fake_idle_add),
+                mock.patch.object(handler_mod.backup_set, "discover_per_drive_backup_sets", return_value={"drives": {}}),
+            ):
+                handler_mod.Handler._start_backup_set_fast_scan(dummy, td)
+                self.assertTrue(finished.wait(timeout=3.0))
+            lbl.set_text.assert_called_with(td)
+            self.assertEqual(dummy.image_folder_query.query_path, td)
+            self.assertEqual(len(idle_calls), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

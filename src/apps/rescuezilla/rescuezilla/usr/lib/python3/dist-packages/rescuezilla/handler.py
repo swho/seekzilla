@@ -5543,7 +5543,7 @@ class Handler:
         if (
             win is not None
             and hasattr(Gtk, "Dialog")
-            and not isinstance(Gtk, types.SimpleNamespace)
+            and getattr(type(Gtk), "__name__", "") != "SimpleNamespace"
         ):
             try:
                 win.set_sensitive(False)
