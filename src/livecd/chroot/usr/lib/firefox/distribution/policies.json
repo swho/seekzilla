@@ -1,13 +1,12 @@
 {
   "policies": {
     "Homepage": {
-      "URL": "https://patreon.com/join/rescuezilla",
-      "Additional": [ "https://rescuezilla.com/?v=VERSION-SUBSTITUTED-BY-BUILD-SCRIPT" ]
+      "URL": "about:blank"
     },
-    "DisableTelemetry": true, 
+    "DisableTelemetry": true,
     "DisableProfileImport": true,
     "OfferToSaveLogins": false,
-    "NewTabPage": false, 
+    "NewTabPage": false,
     "OverrideFirstRunPage": "",
     "OverridePostUpdatePage": "",
     "Preferences": {
@@ -15,15 +14,11 @@
     },
     "Bookmarks": [
       {
-        "Title": "Patreon",
-        "URL": "https://patreon.com/join/rescuezilla",
-        "Placement": "toolbar"
-      },
-      {
         "Title": "Help",
         "URL": "https://rescuezilla.com/help",
         "Placement": "toolbar"
-      }],
+      }
+    ],
     "DisplayBookmarksToolbar": true,
     "NoDefaultBookmarks": true
   }

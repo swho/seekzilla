@@ -41,6 +41,14 @@ fi
 # Delete the now-installed deb files from the chroot filesystem
 rm /*.deb
 
+# SeekZilla Browser runtime dependencies (rapidgzip + dissect.ntfs)
+if python3 -m pip --version >/dev/null 2>&1; then
+  python3 -m pip install --break-system-packages --no-cache-dir \
+    --target /usr/lib/python3/dist-packages \
+    rapidgzip==0.16.2 dissect.ntfs==3.16 || exit 1
+  python3 -c "import PyQt6.QtWidgets, rapidgzip, dissect.ntfs, rescuezilla_browser; print('SEEKZILLA_BROWSER_DEPS_OK')" || exit 1
+fi
+
 echo "Deploying Ubuntu repository partclone.xfs binary after installing newer partclone. See #367"
 mv /partclone.xfs /usr/sbin/
 

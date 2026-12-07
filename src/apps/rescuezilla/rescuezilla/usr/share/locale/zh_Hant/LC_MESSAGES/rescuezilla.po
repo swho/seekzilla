@@ -2308,3 +2308,41 @@ msgstr "正在完成 {partition}：把最後的資料與索引檔寫入目的地
 #, python-brace-format
 msgid "Removing the incomplete image files of {partition}..."
 msgstr "正在刪除 {partition} 未完成的映像檔…"
+
+# SeekZilla v2.4: SeekZilla Browser launcher & visual wizard labels
+msgid "Image Browser"
+msgstr "映像瀏覽器"
+
+#, python-brace-format
+msgid "Failed to launch SeekZilla Browser: {error}"
+msgstr "無法啟動 SeekZilla Browser：{error}"
+
+msgid "Dest"
+msgstr "目的地"
+
+msgid "Name"
+msgstr "名稱"
+
+msgid "Compress"
+msgstr "壓縮"
+
+msgid "Confirm"
+msgstr "確認"
+
+msgid "Summary"
+msgstr "摘要"
+
+msgid "Source"
+msgstr "來源"
+
+msgid "Image"
+msgstr "映像檔"
+
+msgid "Target"
+msgstr "目標"
+
+msgid "Images"
+msgstr "映像檔"
+
+msgid "Intro"
+msgstr "說明"

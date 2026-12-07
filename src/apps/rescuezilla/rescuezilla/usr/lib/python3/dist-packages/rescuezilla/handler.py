@@ -35,6 +35,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -52,6 +53,7 @@ from parser.fogproject_image import FogProjectImage
 from parser.metadata_only_image import MetadataOnlyImage
 from parser.qemu_image import QemuImage
 from restore_manager import RestoreManager
+import ui_visuals
 from verify_manager import VerifyManager
 
 from partitions_to_restore import PartitionsToRestore
@@ -1831,7 +1833,10 @@ class Handler:
             "image_explorer_partition_selection_list"
         )
         self.set_support_information_linkbutton_visible(False)
-        self.set_patreon_call_to_action_visible(True)
+        self.set_patreon_call_to_action_visible(False)
+        self._browser_proc = None
+        self._wizard_step_headers = ui_visuals.install_wizard_step_headers(self.builder)
+        self._summary_status_icons = ui_visuals.install_summary_status_icons(self.builder)
         # TODO: Remove the need to set this variable to None
         self.selected_drive_key = None
         self.selected_drive_keys = []
@@ -2058,24 +2063,25 @@ class Handler:
             is_visible
         )
 
-    # Ask users to contribute on the crowdfunding website Patreon.
+    # Donation / Patreon call-to-action removed in SeekZilla v2.4: keep all
+    # widgets permanently hidden regardless of `is_visible`.
     def set_patreon_call_to_action_visible(self, is_visible):
-        self.builder.get_object("welcome_patreon_linkbutton").set_visible(is_visible)
-        self.builder.get_object("backup_step9_patreon_linkbutton").set_visible(
-            is_visible
-        )
-        self.builder.get_object("restore_step7_patreon_linkbutton").set_visible(
-            is_visible
-        )
-        self.builder.get_object("verify_step4_patreon_linkbutton").set_visible(
-            is_visible
-        )
-        self.builder.get_object("clone_step6_patreon_linkbutton").set_visible(
-            is_visible
-        )
-        self.builder.get_object("image_explorer_step3_patreon_linkbutton").set_visible(
-            is_visible
-        )
+        for widget_id in (
+            "welcome_patreon_linkbutton",
+            "backup_step8_patreon_linkbutton",
+            "backup_step9_patreon_linkbutton",
+            "restore_step6_patreon_linkbutton",
+            "restore_step7_patreon_linkbutton",
+            "verify_step3_patreon_linkbutton",
+            "verify_step4_patreon_linkbutton",
+            "clone_step6_patreon_linkbutton",
+            "clone_step7_patreon_linkbutton",
+            "image_explorer_step3_patreon_linkbutton",
+        ):
+            obj = self.builder.get_object(widget_id)
+            if obj is not None:
+                obj.set_no_show_all(True)
+                obj.set_visible(False)
 
     def display_welcome_page(self):
         self.current_page = Page.WELCOME
@@ -2185,21 +2191,29 @@ class Handler:
         self.is_partition_mounted = False
 
     def display_image_explorer_wizard(self, button):
-        self.mode = Mode.IMAGE_EXPLORER
-        self.drive_query.start_query(self._display_error_message_callback)
-        self.main_statusbar.pop(self.main_statusbar.get_context_id("version"))
-        self.builder.get_object("mode_tabs").set_current_page(5)
-        self.builder.get_object("image_explorer_tabs").set_current_page(0)
-        self.current_page = Page.IMAGE_EXPLORER_SOURCE_LOCATION_SELECTION
-        # Re-enable the forward/previous navigation buttons
-        self.builder.get_object("button_back").set_sensitive(True)
-        self.builder.get_object("button_next").set_sensitive(True)
-        # Remove access to any summary pages from prior operations
-        self.has_prior_summary_page = False
-        self.builder.get_object("button_mount").set_sensitive(False)
-        self.builder.get_object("button_open_file_manager").set_sensitive(False)
-        self.image_explorer_manager.set_parts_of_image_explorer_page_sensitive(True)
-        self.is_partition_mounted = False
+        # SeekZilla v2.4: Welcome screen's Image Browser button launches the
+        # enhanced read-only PyQt6 SeekZilla Browser instead of the legacy
+        # Image Explorer (beta) wizard.
+        proc = getattr(self, "_browser_proc", None)
+        if proc is not None and proc.poll() is None:
+            return
+        cmd = (
+            ["/usr/sbin/seekzilla-browser"]
+            if os.path.exists("/usr/sbin/seekzilla-browser")
+            else [sys.executable, "-m", "rescuezilla_browser"]
+        )
+        env = dict(os.environ)
+        if os.geteuid() == 0 and not env.get("XDG_RUNTIME_DIR"):
+            rt = "/tmp/runtime-root"
+            os.makedirs(rt, mode=0o700, exist_ok=True)
+            env["XDG_RUNTIME_DIR"] = rt
+        try:
+            self._browser_proc = subprocess.Popen(cmd, env=env)
+        except Exception as exc:
+            ErrorMessageModalPopup(
+                self.builder,
+                _("Failed to launch SeekZilla Browser: {error}").format(error=str(exc)),
+            )
 
     def _display_error_message_callback(self, is_success, message):
         if not is_success:
@@ -3276,6 +3290,25 @@ class Handler:
             self.builder.get_object("button_next").set_sensitive(True)
 
     def _on_operation_completed_callback(self, is_success):
+        mode_names = {
+            Mode.BACKUP: "backup",
+            Mode.RESTORE: "restore",
+            Mode.VERIFY: "verify",
+            Mode.CLONE: "clone",
+        }
+        badge = (getattr(self, "_summary_status_icons", None) or {}).get(
+            mode_names.get(self.mode, "")
+        )
+        if badge is not None:
+            if not is_success:
+                badge.set_status("failure")
+            elif self.mode == Mode.BACKUP and (
+                getattr(self.backup_manager, "failed_partition_count", 0) > 0
+                or getattr(self.backup_manager, "at_least_one_non_fatal_error", False)
+            ):
+                badge.set_status("partial")
+            else:
+                badge.set_status("success")
         if is_success:
             self.set_support_information_linkbutton_visible(False)
             self.set_patreon_call_to_action_visible(True)
@@ -4479,8 +4512,27 @@ class Handler:
                         cell.set_width_chars(min_chars)
                     if col == 5:
                         cell.set_hexpand(True)
-                    grid.attach(cell, col, row, 1, 1)
-                    self._rp_size_group_add(panel, col, cell)
+                    attach_widget = cell
+                    ui_mod = globals().get("ui_visuals")
+                    if col == 1 and ui_mod is not None:
+                        if not recovery_point_is_complete(point):
+                            icon_kind = "warning"
+                        elif point.get("kind") == "diff":
+                            icon_kind = "point_diff"
+                        elif point.get("kind") == "root_full":
+                            icon_kind = "point_initial"
+                        else:
+                            icon_kind = "point_full"
+                        rp_icon = ui_mod.make_inline_icon(icon_kind, 16)
+                        if rp_icon is not None:
+                            cell_box = Gtk.Box(
+                                orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+                            )
+                            cell_box.pack_start(rp_icon, False, False, 0)
+                            cell_box.pack_start(cell, False, False, 0)
+                            attach_widget = cell_box
+                    grid.attach(attach_widget, col, row, 1, 1)
+                    self._rp_size_group_add(panel, col, attach_widget)
                 panel["radios"][point["key"]] = radio
                 radio.connect("toggled", self._on_recovery_point_toggled, mode, point["key"])
             selected = panel["radios"].get(panel["selected_key"])
@@ -5239,7 +5291,15 @@ class Handler:
         title = Gtk.Label()
         title.set_markup("<b>" + esc(" · ".join(title_bits)) + "</b>")
         title.set_ellipsize(Pango.EllipsizeMode.END)
-        frame.set_label_widget(title)
+        ui_mod = globals().get("ui_visuals")
+        drive_icon = ui_mod.make_inline_icon("drive", 16) if ui_mod is not None else None
+        if drive_icon is not None:
+            title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+            title_box.pack_start(drive_icon, False, False, 0)
+            title_box.pack_start(title, False, False, 0)
+            frame.set_label_widget(title_box)
+        else:
+            frame.set_label_widget(title)
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         vbox.set_border_width(6)
 
@@ -5256,7 +5316,14 @@ class Handler:
         radio_new.set_tooltip_text(
             _("Create a new backup folder with a Full backup of this drive.")
         )
-        vbox.pack_start(radio_new, False, False, 0)
+        new_icon = ui_mod.make_inline_icon("new_full", 16) if ui_mod is not None else None
+        if new_icon is not None:
+            new_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+            new_row.pack_start(radio_new, False, False, 0)
+            new_row.pack_start(new_icon, False, False, 0)
+            vbox.pack_start(new_row, False, False, 0)
+        else:
+            vbox.pack_start(radio_new, False, False, 0)
         radios[("new_full", None)] = radio_new
         radio_new.connect("toggled", self._on_backup_set_radio_toggled, dk, "new_full", None)
 
@@ -5328,7 +5395,14 @@ class Handler:
                 ).format(base=backup_set_base_label(entry))
             )
             button.set_no_show_all(True)
-            # [name] [tags ......] [Build Index…] (o) Differential (o) Full
+            # [icon] [name] [tags ......] [Build Index…] (o) Differential (o) Full
+            row_icon = (
+                ui_mod.make_inline_icon("warning" if diff_reason else "diff", 16)
+                if ui_mod is not None
+                else None
+            )
+            if row_icon is not None:
+                row.pack_start(row_icon, False, False, 0)
             row.pack_start(name_label, False, True, 0)
             row.pack_start(tags_box, True, True, 0)
             row.pack_start(button, False, False, 0)

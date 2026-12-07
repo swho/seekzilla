@@ -283,6 +283,10 @@ SEEKABLE_COMPRESSOR_STATS_PREFIX = "[seekable_compressor]"
 # partition does not need the destination drive's dirty data to be flushed;
 # wait at most this long for the (global) sync around that mount/umount.
 BOOT_RESERVED_CHECK_SYNC_SECONDS = 30
+# Windows Boot Reserved partitions ("System Reserved" / "Recovery") are small;
+# never spend time mounting/unmounting huge (>10 GiB) NTFS data/OS partitions
+# just to look for /Boot/bootmgr/BOOTSECT.BAK.
+NTFS_BOOT_RESERVED_MAX_BYTES = 10 * 1024 * 1024 * 1024
 
 
 def _is_listed_in_proc_mounts(path: str) -> bool:
@@ -2921,59 +2925,71 @@ class BackupManager:
                 continue
 
             if filesystem == "ntfs":
-                self._set_phase(
-                    _("Checking whether {partition} is a Windows boot partition...").format(
-                        partition=partition_key
-                    )
-                )
-                # Create Clonezilla's NTFS boot reserved partition "sda1.info"
-                tmp_mount = "/tmp/rescuezilla.ntfs.mount"
-                is_success, message, is_partition_windows_boot_reserved = (
-                    self.is_partition_windows_boot_reserved(partition_key, tmp_mount)
-                )
-                if not is_success:
-                    with self.summary_message_lock:
-                        self.summary_message += message + "\n"
-                    self.ui_manager.completed_operation(
-                        callable_fn=self.completed_backup,
-                        succeeded=False,
-                        message=message,
-                    )
-                    return False, message
-                if is_partition_windows_boot_reserved:
-                    partition_info_filepath = os.path.join(
-                        self.dest_dir, short_device_node + ".info"
-                    )
-                    self.ui_manager.display_status(
-                        msg1=_("Saving: {file}").format(file=partition_info_filepath),
-                        msg2="",
-                    )
-                    self.logger.write(
-                        "Detected partition "
+                part_size_bytes = self.partitions_to_backup[partition_key].get("size", 0) or 0
+                if part_size_bytes > NTFS_BOOT_RESERVED_MAX_BYTES:
+                    self._log(
+                        "Skipping Windows boot-reserved check for large NTFS partition "
                         + partition_key
-                        + " is a Windows NTFS boot reserved partition. Writing "
-                        + partition_info_filepath
+                        + " ("
+                        + str(part_size_bytes)
+                        + " bytes > "
+                        + str(NTFS_BOOT_RESERVED_MAX_BYTES)
+                        + ")\n"
                     )
-                    with open(partition_info_filepath, "w") as filehandle:
-                        try:
-                            output = "PARTITION_TYPE=Win_boot_reserved\n"
-                            filehandle.write(output)
-                        except Exception:
-                            tb = traceback.format_exc()
-                            traceback.print_exc()
-                            error_message = (
-                                _(
-                                    "Failed to write NTFS boot reserve file. Please confirm it is valid to create the provided file path, and try again."
+                else:
+                    self._set_phase(
+                        _("Checking whether {partition} is a Windows boot partition...").format(
+                            partition=partition_key
+                        )
+                    )
+                    # Create Clonezilla's NTFS boot reserved partition "sda1.info"
+                    tmp_mount = "/tmp/rescuezilla.ntfs.mount"
+                    is_success, message, is_partition_windows_boot_reserved = (
+                        self.is_partition_windows_boot_reserved(partition_key, tmp_mount)
+                    )
+                    if not is_success:
+                        with self.summary_message_lock:
+                            self.summary_message += message + "\n"
+                        self.ui_manager.completed_operation(
+                            callable_fn=self.completed_backup,
+                            succeeded=False,
+                            message=message,
+                        )
+                        return False, message
+                    if is_partition_windows_boot_reserved:
+                        partition_info_filepath = os.path.join(
+                            self.dest_dir, short_device_node + ".info"
+                        )
+                        self.ui_manager.display_status(
+                            msg1=_("Saving: {file}").format(file=partition_info_filepath),
+                            msg2="",
+                        )
+                        self.logger.write(
+                            "Detected partition "
+                            + partition_key
+                            + " is a Windows NTFS boot reserved partition. Writing "
+                            + partition_info_filepath
+                        )
+                        with open(partition_info_filepath, "w") as filehandle:
+                            try:
+                                output = "PARTITION_TYPE=Win_boot_reserved\n"
+                                filehandle.write(output)
+                            except Exception:
+                                tb = traceback.format_exc()
+                                traceback.print_exc()
+                                error_message = (
+                                    _(
+                                        "Failed to write NTFS boot reserve file. Please confirm it is valid to create the provided file path, and try again."
+                                    )
+                                    + "\n\n"
+                                    + tb
                                 )
-                                + "\n\n"
-                                + tb
-                            )
-                            self.ui_manager.completed_operation(
-                                callable_fn=self.completed_backup,
-                                succeeded=False,
-                                message=error_message,
-                            )
-                            return False, error_message
+                                self.ui_manager.completed_operation(
+                                    callable_fn=self.completed_backup,
+                                    succeeded=False,
+                                    message=error_message,
+                                )
+                                return False, error_message
 
             partition_result = self._backup_partition_image(
                 partition_key=partition_key,
@@ -3188,7 +3204,7 @@ class BackupManager:
             base=base_dir,
         )
         self.ui_manager.update_main_statusbar(message=status_message)
-        self._log(status_message)
+        self._log(status_message + "\n")
         flat_command_string = Utility.print_cli_friendly(
             "Running ", [partclone_cmd_list, writer_cmd_list, split_cmd_list]
         )
@@ -3564,7 +3580,7 @@ class BackupManager:
             destination=filepath,
         )
         self.ui_manager.update_main_statusbar(message=filesystem_backup_message)
-        self._log(filesystem_backup_message)
+        self._log(filesystem_backup_message + "\n")
 
         flat_command_string = Utility.print_cli_friendly(
             "Running ", [partclone_cmd_list, compression_cmd_list, split_cmd_list]

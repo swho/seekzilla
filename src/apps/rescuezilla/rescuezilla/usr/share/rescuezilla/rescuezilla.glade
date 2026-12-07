@@ -439,8 +439,7 @@
                                         </child>
                                         <child>
                                           <object class="GtkButton" id="welcome_button_image_explorer">
-                                            <property name="label" translatable="yes">Image Explorer
-      (beta)</property>
+                                            <property name="label" translatable="yes">Image Browser</property>
                                             <property name="visible">True</property>
                                             <property name="can-focus">False</property>
                                             <property name="focus-on-click">False</property>
@@ -465,6 +464,8 @@
                                     <child>
                                       <object class="GtkLinkButton" id="welcome_patreon_linkbutton">
                                         <property name="label" translatable="yes">Consider contributing $1/month on the crowdfunding website Patreon so Rescuezilla can continue to be developed.</property>
+                                        <property name="visible">False</property>
+                                        <property name="no-show-all">True</property>
                                         <property name="can-focus">False</property>
                                         <property name="receives-default">True</property>
                                         <property name="halign">center</property>
@@ -2524,7 +2525,8 @@ You may only use letters, numbers, and dashes in your backup name.</property>
                                         <child>
                                           <object class="GtkLinkButton" id="backup_step8_patreon_linkbutton">
                                             <property name="label" translatable="yes">Consider contributing $1/month on the crowdfunding website Patreon so Rescuezilla can continue to be developed.</property>
-                                            <property name="visible">True</property>
+                                            <property name="visible">False</property>
+                                            <property name="no-show-all">True</property>
                                             <property name="can-focus">False</property>
                                             <property name="receives-default">True</property>
                                             <property name="halign">center</property>
@@ -2685,6 +2687,8 @@ You may only use letters, numbers, and dashes in your backup name.</property>
                                         <child>
                                           <object class="GtkLinkButton" id="backup_step9_patreon_linkbutton">
                                             <property name="label" translatable="yes">Consider contributing $1/month on the crowdfunding website Patreon so Rescuezilla can continue to be developed.</property>
+                                            <property name="visible">False</property>
+                                            <property name="no-show-all">True</property>
                                             <property name="can-focus">False</property>
                                             <property name="receives-default">True</property>
                                             <property name="halign">center</property>
@@ -4468,7 +4472,8 @@ You may only use letters, numbers, and dashes in your backup name.</property>
                                             <child>
                                               <object class="GtkLinkButton" id="restore_step6_patreon_linkbutton">
                                                 <property name="label" translatable="yes">Consider contributing $1/month on the crowdfunding website Patreon so Rescuezilla can continue to be developed.</property>
-                                                <property name="visible">True</property>
+                                                <property name="visible">False</property>
+                                                <property name="no-show-all">True</property>
                                                 <property name="can-focus">True</property>
                                                 <property name="receives-default">True</property>
                                                 <property name="halign">center</property>
@@ -4629,6 +4634,8 @@ You may only use letters, numbers, and dashes in your backup name.</property>
                                             <child>
                                               <object class="GtkLinkButton" id="restore_step7_patreon_linkbutton">
                                                 <property name="label" translatable="yes">Consider contributing $1/month on the crowdfunding website Patreon so Rescuezilla can continue to be developed.</property>
+                                                <property name="visible">False</property>
+                                                <property name="no-show-all">True</property>
                                                 <property name="can-focus">False</property>
                                                 <property name="receives-default">True</property>
                                                 <property name="halign">center</property>
@@ -5754,7 +5761,8 @@ You may only use letters, numbers, and dashes in your backup name.</property>
                                             <child>
                                               <object class="GtkLinkButton" id="verify_step3_patreon_linkbutton">
                                                 <property name="label" translatable="yes">Consider contributing $1/month on the crowdfunding website Patreon so Rescuezilla can continue to be developed.</property>
-                                                <property name="visible">True</property>
+                                                <property name="visible">False</property>
+                                                <property name="no-show-all">True</property>
                                                 <property name="can-focus">True</property>
                                                 <property name="receives-default">True</property>
                                                 <property name="halign">center</property>
@@ -5932,6 +5940,8 @@ You may only use letters, numbers, and dashes in your backup name.</property>
                                             <child>
                                               <object class="GtkLinkButton" id="verify_step4_patreon_linkbutton">
                                                 <property name="label" translatable="yes">Consider contributing $1/month on the crowdfunding website Patreon so Rescuezilla can continue to be developed.</property>
+                                                <property name="visible">False</property>
+                                                <property name="no-show-all">True</property>
                                                 <property name="can-focus">True</property>
                                                 <property name="receives-default">True</property>
                                                 <property name="halign">center</property>
@@ -7157,7 +7167,8 @@ To use the "imaging" wizards, click &lt;b&gt;Back&lt;/b&gt; and select &lt;b&gt;
                                         <child>
                                           <object class="GtkLinkButton" id="clone_step6_patreon_linkbutton">
                                             <property name="label" translatable="yes">Consider contributing $1/month on the crowdfunding website Patreon so Rescuezilla can continue to be developed.</property>
-                                            <property name="visible">True</property>
+                                            <property name="visible">False</property>
+                                            <property name="no-show-all">True</property>
                                             <property name="can-focus">True</property>
                                             <property name="receives-default">True</property>
                                             <property name="halign">center</property>
@@ -7318,6 +7329,8 @@ To use the "imaging" wizards, click &lt;b&gt;Back&lt;/b&gt; and select &lt;b&gt;
                                         <child>
                                           <object class="GtkLinkButton" id="clone_step7_patreon_linkbutton">
                                             <property name="label" translatable="yes">Consider contributing $1/month on the crowdfunding website Patreon so Rescuezilla can continue to be developed.</property>
+                                            <property name="visible">False</property>
+                                            <property name="no-show-all">True</property>
                                             <property name="can-focus">True</property>
                                             <property name="receives-default">True</property>
                                             <property name="halign">center</property>
@@ -8618,6 +8631,8 @@ Did you know: Rescuezilla works with virtual machine images used by VirtualBox, 
                                             <child>
                                               <object class="GtkLinkButton" id="image_explorer_step3_patreon_linkbutton">
                                                 <property name="label" translatable="yes">Consider contributing $1/month on the crowdfunding website Patreon so Rescuezilla can continue to be developed.</property>
+                                                <property name="visible">False</property>
+                                                <property name="no-show-all">True</property>
                                                 <property name="can-focus">True</property>
                                                 <property name="receives-default">True</property>
                                                 <property name="halign">center</property>

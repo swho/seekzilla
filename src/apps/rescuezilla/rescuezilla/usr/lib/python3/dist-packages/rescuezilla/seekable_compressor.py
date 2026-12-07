@@ -1569,9 +1569,14 @@ def format_stats_line(
     """Single-line telemetry summary (MBps = 10^6 bytes per second)."""
     ratio = (100.0 * out_bytes / in_bytes) if in_bytes > 0 else 0.0
     secs = max(float(elapsed), 1e-9)
+    bhash_part = (
+        f" bhash_threads={stats['bhash_threads']}"
+        if stats.get("bhash_threads") is not None
+        else ""
+    )
     return (
         f"{STATS_LINE_PREFIX} fmt={stats.get('fmt')} level={stats.get('level')} "
-        f"backend={stats.get('backend')} workers={stats.get('workers')} "
+        f"backend={stats.get('backend')} workers={stats.get('workers')}{bhash_part} "
         f"frame_size={stats.get('frame_size')} frames={frames} "
         f"in_bytes={in_bytes} out_bytes={out_bytes} ratio={ratio:.2f}% "
         f"elapsed={float(elapsed):.3f}s in_MBps={in_bytes / 1e6 / secs:.2f} "

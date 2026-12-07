@@ -156,6 +156,15 @@ In full compliance with the upstream **GNU General Public License v3.0 or later
      - At the Live ISO's `1280×800`, the Step 4 card area is short; with two drives the second card's per-partition lines need scrolling.
      - Shrinking the window to `1024×600` hides part of the Image Explorer panel's default row behind the button bar.
      - The Restore image list's Description column has a fixed width (upstream) and truncates tags such as `[6 points]`; the banner is an image, so its text stays English.
+12. **v2.4 Enhanced Image Browser, Visual Wizard Diagrams, Donate Removal & Engine Tuning (2026-12-07, tag `2.7.0-seekzilla-v2.4`)**:
+   - **Bundled `SeekZilla Browser` (`rescuezilla_browser`, `/usr/sbin/seekzilla-browser`)**:
+     - Replaces the Welcome screen's `Image Explorer (beta)` button with **Image Browser** (`映像瀏覽器`), launching the read-only PyQt6 `SeekZilla Browser` (supports `Info-seekidx-*.rzidx` `gzip`/`zstd`, differential backups, NTFS / Btrfs / FAT32 tree browsing, and integrity-checked selective file recovery without kernel mounts).
+     - Added `_zstd_compat.py` so `rescuezilla_browser` runs natively on Ubuntu 24.04 Noble's Python 3.12 (`ctypes` wrapping `libzstd.so.1`) as well as Python 3.14, plus read-only partition mount/unmount helpers and `1280×800` screen geometry clamping.
+     - Third-party dependency notices for Live ISO bundling: `dissect.ntfs` (and `dissect.cstruct` / `dissect.util`) are licensed under **AGPL-3.0-or-later** (<https://github.com/fox-it/dissect.ntfs>); `rapidgzip` is dual-licensed **MIT / Apache-2.0** (<https://github.com/mxmlnkn/rapidgzip>).
+   - **Visual UI Enhancements (`ui_visuals.py`, 5 new 128×128 Welcome PNG icons)**:
+     - Added cohesive dark-navy/cyan/emerald welcome icons and Cairo vector step-progress bars, step illustration diagrams, status badges, and inline card/recovery-point icons across Backup, Restore, Verify, and Clone wizards.
+   - **Donation Removal**: hid and disabled all Patreon call-to-action linkbuttons in `rescuezilla.glade` / `handler.py` and removed Patreon homepage/bookmark entries from Firefox `policies.json`.
+   - **Backup Engine & Log Tuning**: skip unnecessary `Windows boot reserved` read-only mount/umount on NTFS partitions larger than 10 GiB (`NTFS_BOOT_RESERVED_MAX_BYTES`), include `bhash_threads` in `[seekable_compressor]` telemetry, and ensure `Running . Running:` starts on its own line in `clonezilla-img`.
 
 ## Current Verification Status
 

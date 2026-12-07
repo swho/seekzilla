@@ -15,3 +15,8 @@ src/livecd/chroot/usr/share/plymouth/themes/rescuezilla-logo/rescuezilla_logo16.
 src/livecd/chroot/usr/share/backgrounds/rescuezilla_blue.png -filter -diff -merge
 src/apps/rescuezilla/rescuezilla/usr/share/rescuezilla/banner.png -filter -diff -merge
 src/apps/rescuezilla/rescuezilla/usr/share/rescuezilla/icon.png -filter -diff -merge
+src/apps/rescuezilla/rescuezilla/usr/share/rescuezilla/button_backup.png -filter -diff -merge
+src/apps/rescuezilla/rescuezilla/usr/share/rescuezilla/button_restore.png -filter -diff -merge
+src/apps/rescuezilla/rescuezilla/usr/share/rescuezilla/button_clone.png -filter -diff -merge
+src/apps/rescuezilla/rescuezilla/usr/share/rescuezilla/button_verify.png -filter -diff -merge
+src/apps/rescuezilla/rescuezilla/usr/share/rescuezilla/button_image_explorer.png -filter -diff -merge

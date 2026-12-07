@@ -362,6 +362,16 @@ pkgs_specific_to_ubuntu2404_noble=(
                        "volumeicon-alsa"
                        # Firmware package for NVidia cards from ~2009 (newer cards have firmware in the kernel)
                        "nouveau-firmware"
+                       # SeekZilla Browser & Cairo UI graphics (PyQt6 + gi-cairo)
+                       "python3-gi-cairo"
+                       "python3-cairo"
+                       "python3-pyqt6"
+                       "python3-pip"
+                       "liblzo2-2"
+                       "libdeflate0"
+                       "libzstd1"
+                       "libxcb-cursor0"
+                       "libxkbcommon-x11-0"
 )
 
 pkgs_specific_to_ubuntu2404_noble_arm64=(
