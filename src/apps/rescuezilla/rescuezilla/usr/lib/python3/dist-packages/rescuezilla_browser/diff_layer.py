@@ -878,7 +878,8 @@ def resolve_base_dir(
         if p.is_dir():
             if os.path.realpath(os.fspath(p)) == diff_real:
                 raise DiffFormatError("基準映像目錄不可為差異備份目錄本身")
-            return p
+            norm = Path(os.path.normpath(os.fspath(p)))
+            return norm if norm.name not in ("", ".", "..") else Path(os.path.realpath(os.fspath(p)))
     raise BaseMissingError(
         f"找不到差異備份所需的基準映像資料夾「{base_dir_hint(manifest)}」"
         f"（已嘗試：{'、'.join(tried) or '無'}）"

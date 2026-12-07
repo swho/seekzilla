@@ -848,21 +848,55 @@ def _build_diff_partition(
     )
 
 
+def _scan_snapshots_subdir(set_dir: Path, seen_real: set[str], images: list[RescuezillaImage]) -> None:
+    """掃描備份集目錄底下的 snapshots/<snapshot>（SeekZilla v2.3+ 差異備份結構），忽略符號連結並去重。"""
+    snaps = set_dir / "snapshots"
+    try:
+        if snaps.is_symlink() or not snaps.is_dir():
+            return
+        with os.scandir(os.fspath(snaps)) as it:
+            children = sorted(it, key=lambda e: e.name)
+    except OSError:
+        return
+    for entry in children:
+        try:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+        except OSError:
+            continue
+        child = Path(entry.path)
+        if not is_rescuezilla_image_dir(child):
+            continue
+        real = os.path.realpath(os.fspath(child))
+        if real in seen_real:
+            continue
+        seen_real.add(real)
+        images.append(parse_rescuezilla_image(child))
+
+
 def scan_source_directory(source_dir: Path | str) -> list[RescuezillaImage]:
-    """掃描指定目錄：若本身即為映像則直接開啟，否則往下掃描一層列出所有映像。"""
+    """掃描指定目錄：若本身即為映像則直接開啟（含 snapshots/），否則往下掃描映像與其 snapshots/。"""
     root = Path(source_dir)
     if not root.is_dir():
         raise FileNotFoundError(f"來源目錄不存在：{root}")
 
-    if is_rescuezilla_image_dir(root):
-        return [parse_rescuezilla_image(root)]
-
     images: list[RescuezillaImage] = []
+    seen_real: set[str] = set()
+    if is_rescuezilla_image_dir(root):
+        seen_real.add(os.path.realpath(os.fspath(root)))
+        images.append(parse_rescuezilla_image(root))
+        _scan_snapshots_subdir(root, seen_real, images)
+        return images
+
     with os.scandir(os.fspath(root)) as it:
         entries = sorted(it, key=lambda e: e.name)
     for entry in entries:
         if entry.is_dir(follow_symlinks=False):
             sub = Path(entry.path)
             if is_rescuezilla_image_dir(sub):
-                images.append(parse_rescuezilla_image(sub))
+                real = os.path.realpath(os.fspath(sub))
+                if real not in seen_real:
+                    seen_real.add(real)
+                    images.append(parse_rescuezilla_image(sub))
+                _scan_snapshots_subdir(sub, seen_real, images)
     return images

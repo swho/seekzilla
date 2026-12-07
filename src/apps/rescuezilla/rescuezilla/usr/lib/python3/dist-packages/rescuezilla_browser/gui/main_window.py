@@ -89,6 +89,7 @@ class MainWindow(QMainWindow):
                 target_w = min(target_w, max(800, avail.width() - 24))
                 target_h = min(target_h, max(560, avail.height() - 36))
         self.resize(target_w, target_h)
+        self._target_w = target_w
         self._initial_source_dir = initial_source_dir.strip() if initial_source_dir else None
         self._mounted_by_app: list[tuple[str, str, bool]] = []
 
@@ -196,6 +197,7 @@ class MainWindow(QMainWindow):
         top_row = QHBoxLayout()
         top_row.addWidget(QLabel("映像來源目錄："))
         self._edit_source = QLineEdit()
+        self._edit_source.setMinimumWidth(140)
         self._edit_source.setPlaceholderText("選擇 Rescuezilla 映像目錄或存放多個映像的父目錄")
         self._edit_source.returnPressed.connect(self._scan_source)
         top_row.addWidget(self._edit_source, stretch=1)
@@ -277,7 +279,7 @@ class MainWindow(QMainWindow):
         self._tbl_parts.cellDoubleClicked.connect(lambda _r, _c: self._on_open_partition())
         part_layout.addWidget(self._tbl_parts)
 
-        part_btn_row = QHBoxLayout()
+        part_btn_row1 = QHBoxLayout()
         self._btn_open_part = QPushButton("開啟瀏覽")
         self._btn_open_part.clicked.connect(self._on_open_partition)
         self._btn_build_idx = QPushButton("建立索引")
@@ -295,15 +297,19 @@ class MainWindow(QMainWindow):
             "使其可直接作為 SeekZilla Live USB 差異備份基準；來源分片僅唯讀讀取、絕不修改"
         )
         self._btn_build_bhash.clicked.connect(self._on_build_bhash_clicked)
-        part_btn_row.addWidget(self._btn_open_part)
-        part_btn_row.addWidget(self._btn_build_idx)
-        part_btn_row.addWidget(self._btn_del_idx)
-        part_btn_row.addWidget(self._btn_close_part)
-        part_btn_row.addWidget(self._btn_build_bhash)
-        part_btn_row.addStretch()
+        part_btn_row1.addWidget(self._btn_open_part)
+        part_btn_row1.addWidget(self._btn_close_part)
+        part_btn_row1.addStretch()
         self._lbl_cache_usage = QLabel("索引快取：0 B")
-        part_btn_row.addWidget(self._lbl_cache_usage)
-        part_layout.addLayout(part_btn_row)
+        part_btn_row1.addWidget(self._lbl_cache_usage)
+        part_layout.addLayout(part_btn_row1)
+
+        part_btn_row2 = QHBoxLayout()
+        part_btn_row2.addWidget(self._btn_build_idx)
+        part_btn_row2.addWidget(self._btn_del_idx)
+        part_btn_row2.addWidget(self._btn_build_bhash)
+        part_btn_row2.addStretch()
+        part_layout.addLayout(part_btn_row2)
 
         left_split.addWidget(part_box)
         left_split.setSizes([210, 480])
@@ -372,43 +378,50 @@ class MainWindow(QMainWindow):
         dest_row.addWidget(btn_browse_dest)
         rec_layout.addLayout(dest_row)
 
-        opts_row = QHBoxLayout()
-        opts_row.addWidget(QLabel("路徑模式："))
+        opts_row1 = QHBoxLayout()
+        opts_row1.addWidget(QLabel("路徑模式："))
         self._combo_path_mode = QComboBox()
+        self._combo_path_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._combo_path_mode.setMinimumContentsLength(26)
         self._combo_path_mode.addItem("保留自磁區根目錄完整相對路徑（預設）", PathMode.FULL_RELATIVE)
         self._combo_path_mode.addItem("僅保留勾選項目本身名稱", PathMode.SELECTED_NAME_ONLY)
         self._combo_path_mode.currentIndexChanged.connect(self._on_path_mode_changed)
-        opts_row.addWidget(self._combo_path_mode)
+        opts_row1.addWidget(self._combo_path_mode)
 
-        opts_row.addSpacing(8)
-        opts_row.addWidget(QLabel("檔名衝突："))
+        opts_row1.addSpacing(8)
+        opts_row1.addWidget(QLabel("檔名衝突："))
         self._combo_conflict = QComboBox()
+        self._combo_conflict.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._combo_conflict.setMinimumContentsLength(14)
         self._combo_conflict.addItem("略過已存在（預設）", ConflictPolicy.SKIP)
         self._combo_conflict.addItem("自動改名", ConflictPolicy.RENAME)
         self._combo_conflict.addItem("覆蓋已存在", ConflictPolicy.OVERWRITE)
-        opts_row.addWidget(self._combo_conflict)
+        opts_row1.addWidget(self._combo_conflict)
+        opts_row1.addStretch()
+        rec_layout.addLayout(opts_row1)
 
+        opts_row2 = QHBoxLayout()
         self._chk_sort_physical = QCheckBox("實體位移排序加速")
         self._chk_sort_physical.setChecked(True)
         self._chk_sort_physical.setToolTip("依磁區實體區塊偏移排序複製順序，大幅減少傳統硬碟與 gzip 亂序跳轉")
-        opts_row.addWidget(self._chk_sort_physical)
+        opts_row2.addWidget(self._chk_sort_physical)
 
         self._chk_verify_hash = QCheckBox("寫入後 SHA-256 落盤校驗")
         self._chk_verify_hash.setToolTip(
             "寫入目的磁碟後重新讀回比對 SHA-256，確認寫出內容與讀取串流一致（若 Partclone 映像本身含校驗碼，底層亦會同步驗證區塊 CRC32）"
         )
-        opts_row.addWidget(self._chk_verify_hash)
+        opts_row2.addWidget(self._chk_verify_hash)
 
-        opts_row.addStretch()
+        opts_row2.addStretch()
         self._btn_recover = QPushButton("開始復原勾選項目…")
         self._btn_recover.setEnabled(False)
         self._btn_recover.setMinimumHeight(34)
         self._btn_recover.clicked.connect(self._on_start_recovery)
-        opts_row.addWidget(self._btn_recover)
-        rec_layout.addLayout(opts_row)
+        opts_row2.addWidget(self._btn_recover)
+        rec_layout.addLayout(opts_row2)
 
         right_layout.addWidget(rec_box)
-        main_split.setSizes([720, 660])
+        main_split.setSizes([int(self._target_w * 0.46), int(self._target_w * 0.54)])
 
         # 狀態列
         self.setStatusBar(QStatusBar(self))

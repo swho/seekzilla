@@ -652,7 +652,8 @@ def install_wizard_step_headers(builder) -> List[object]:
         header = create_wizard_step_header(mode, step_idx)
         if header is None:
             continue
-        header.set_margin_bottom(4)
+        header.set_margin_top(2)
+        header.set_margin_bottom(10)
         parent.pack_start(header, False, False, 0)
         if hasattr(parent, "reorder_child"):
             try:
