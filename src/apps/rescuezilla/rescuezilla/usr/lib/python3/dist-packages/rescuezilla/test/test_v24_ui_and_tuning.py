@@ -246,6 +246,297 @@ class UiVisualsTest(unittest.TestCase):
             self.assertIsNone(ui_visuals.make_inline_icon("drive"))
             self.assertIsNone(ui_visuals.StatusIconWidget().widget)
 
+    def test_stepper_no_stray_diagonal_lines(self):
+        """Regression: PangoCairo show_layout must not leak current_point into next step arc."""
+        cairo_mod = ui_visuals.cairo
+        if cairo_mod is None:
+            self.skipTest("cairo unavailable")
+        width, height = 760, 50
+        for mode, step_idx in (("restore", 1), ("backup", 3), ("verify", 1), ("clone", 2)):
+            surf = cairo_mod.ImageSurface(cairo_mod.FORMAT_ARGB32, width, height)
+            ctx = cairo_mod.Context(surf)
+            ui_visuals._draw_stepper_and_diagram(ctx, float(width), float(height), mode, step_idx)
+            self.assertFalse(ctx.has_current_point(), (mode, step_idx))
+            surf.flush()
+            stride = surf.get_stride()
+            buf = bytes(surf.get_data())
+            # Strip y=29..30 between inactive step circles (bottom ~27) and label text (top ~32)
+            # across x=40..stepper_w-16 (exclude divider at width-150): must equal _BG_CARD everywhere.
+            bg_b, bg_g, bg_r = [
+                int(round(c * 255)) for c in (ui_visuals._BG_CARD[2], ui_visuals._BG_CARD[1], ui_visuals._BG_CARD[0])
+            ]
+            # Find xs of inactive steps (>= step_idx + 1) and test midpoint horizontal gaps where halo never reaches
+            steps = ui_visuals.get_mode_steps(mode)
+            stepper_w = width - 144.0 - 12.0
+            usable_w = stepper_w - 56.0
+            xs = [28.0 + usable_w * i / max(1, len(steps) - 1) for i in range(len(steps))]
+            for i in range(step_idx + 1, len(steps) - 1):
+                mx1 = int(xs[i] + 15)
+                mx2 = int(xs[i + 1] - 15)
+                for y in (29, 30):
+                    for x in range(mx1, mx2):
+                        off = y * stride + x * 4
+                        b, g, r = buf[off], buf[off + 1], buf[off + 2]
+                        self.assertLessEqual(abs(b - bg_b), 2, (mode, i, x, y, (r, g, b)))
+                        self.assertLessEqual(abs(g - bg_g), 2, (mode, i, x, y, (r, g, b)))
+                        self.assertLessEqual(abs(r - bg_r), 2, (mode, i, x, y, (r, g, b)))
+
+
+class FastScanAndTimelineSelectionTest(unittest.TestCase):
+    def test_image_folder_query_skips_split_siblings_after_parts(self):
+        import tempfile
+        from image_folder_query import ImageFolderQuery
+
+        with tempfile.TemporaryDirectory() as td:
+            img_dir = os.path.join(td, "2026-12-07-img-seekzilla")
+            os.makedirs(img_dir)
+            with open(os.path.join(img_dir, "parts"), "w") as fh:
+                fh.write("sda1\n")
+            for idx in range(50):
+                with open(os.path.join(img_dir, f"sda1.ext4-ptcl-img.zst.a{chr(97 + idx % 26)}{idx}"), "wb") as fh:
+                    fh.write(b"x")
+            with open(os.path.join(img_dir, "extra-disk.img"), "wb") as fh:
+                fh.write(b"x")
+
+            q = ImageFolderQuery.__new__(ImageFolderQuery)
+            q.image_dict = {}
+            q.top_level_image_keys = []
+            q.snapshots_by_root_key = {}
+            q.ignore_folder_set = set()
+            q.failed_to_read_image_dict = {}
+            q.query_path = td
+            q.requested_stop_lock = __import__("threading").Lock()
+            q.requested_stop = False
+            q.image_folder_query_in_progress = False
+            q.please_wait_popup = mock.MagicMock()
+
+            seen_files = []
+            orig_scan_file = ImageFolderQuery.scan_file
+
+            def spy_scan_file(abs_p, rel_p):
+                seen_files.append(os.path.basename(abs_p))
+                return orig_scan_file(q, abs_p, rel_p)
+
+            q.scan_file = spy_scan_file
+            with (
+                mock.patch("image_folder_query.GLib.idle_add"),
+                mock.patch("image_folder_query.ClonezillaImage.get_clonezilla_image_dict", return_value={"k": mock.MagicMock(warning_dict={}, absolute_path=os.path.join(img_dir, "parts"))}),
+                mock.patch.object(q, "_scan_backup_set_snapshots"),
+            ):
+                ImageFolderQuery.scan_image_directory(q)
+            self.assertEqual(seen_files, ["parts"])
+
+    def test_backup_mode_selected_image_folder_uses_fast_scan_not_image_folder_query(self):
+        import handler as handler_mod
+        from wizard_state import Mode
+
+        dummy = mock.MagicMock()
+        dummy.mode = Mode.BACKUP
+        dummy.image_folder_query = mock.MagicMock()
+        dummy._start_backup_set_fast_scan = mock.MagicMock()
+
+        handler_mod.Handler.selected_image_folder(dummy, "/mnt/backup/my-sets", False)
+        dummy._start_backup_set_fast_scan.assert_called_once_with("/mnt/backup/my-sets")
+        dummy.image_folder_query.query_folder.assert_not_called()
+
+    def test_backup_set_timeline_honors_selected_earlier_full_base(self):
+        import tempfile
+        import handler as handler_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            f1 = os.path.join(td, "setA")
+            d1 = os.path.join(f1, "snapshots", "2026-11-10-diff")
+            f2 = os.path.join(f1, "snapshots", "2026-11-20-full")
+            for p in (f1, d1, f2):
+                os.makedirs(p)
+            # Populate minimal .rzbhash on f1 so index state is complete
+            with open(os.path.join(f1, "sda1.ext4-ptcl-img.zst.aa"), "wb") as fh:
+                fh.write(b"z")
+            with open(os.path.join(f1, "Info-bhash-sda1.rzbhash"), "wb") as fh:
+                fh.write(b"bhash")
+
+            p1 = {"path": f1, "kind": "root_full", "is_root": True, "complete": True, "display_time": "2026-11-01 10:00", "name": "setA"}
+            p2 = {"path": d1, "kind": "diff", "is_root": False, "complete": True, "display_time": "2026-11-10 10:00", "name": "2026-11-10-diff"}
+            p3 = {"path": f2, "kind": "full", "is_root": False, "complete": True, "display_time": "2026-11-20 10:00", "name": "2026-11-20-full"}
+            entry = {
+                "set_dir": f1,
+                "set_name": "setA",
+                "timeline": [p3, p2, p1],
+                "latest_full_dir": f2,
+                "latest_full_display": "2026-11-20 10:00",
+                "has_complete_full": True,
+                "bhash_parts": ["sda1"],
+                "missing_images": [],
+                "has_any_bhash": True,
+                "not_indexable_reason": "",
+            }
+            model = handler_mod.backup_set_timeline_model(entry, "existing_diff", selected_base_dir=f1)
+            bases = [b for b in model["blocks"] if b.get("is_base")]
+            self.assertEqual(len(bases), 1)
+            self.assertEqual(bases[0]["point"]["path"], f1)
+            self.assertIn("2026-11-01", model["explanation"])
+
+            choice = handler_mod.Handler._make_backup_set_choice("existing_diff", entry, base_dir=f1)
+            self.assertEqual(choice["base_dir"], f1)
+            sel = handler_mod.build_backup_set_diff_selection(["/dev/sda"], {"/dev/sda": choice}, {"/dev/sda": [entry]})
+            self.assertEqual(sel["base_dirs_by_drive"]["/dev/sda"], f1)
+
+    def test_restore_and_verify_timeline_ordering_and_click_sync(self):
+        import handler as handler_mod
+        from wizard_state import Mode
+
+        # handler_mod fake/stub panel matching _rebuild_recovery_point_timeline contracts
+        class _MiniWidget:
+            def __init__(self, *a, **k):
+                self._children = []
+                self._visible = True
+                self._active = False
+                self._handlers = {}
+
+            def add(self, w):
+                self._children.append(w)
+
+            def pack_start(self, w, *a):
+                self._children.append(w)
+
+            def remove(self, w):
+                if w in self._children:
+                    self._children.remove(w)
+
+            def get_children(self):
+                return list(self._children)
+
+            def destroy(self):
+                pass
+
+            def set_border_width(self, *a):
+                pass
+
+            def set_markup(self, *a):
+                pass
+
+            def set_tooltip_text(self, *a):
+                pass
+
+            def set_visible(self, v):
+                self._visible = bool(v)
+
+            def show_all(self):
+                pass
+
+            def add_events(self, *a):
+                pass
+
+            def connect(self, sig, fn, *args):
+                self._handlers[sig] = (fn, args)
+
+            def trigger(self, sig="button-press-event"):
+                fn, args = self._handlers[sig]
+                return fn(self, None, *args)
+
+            def get_sensitive(self):
+                return True
+
+            def set_active(self, val):
+                self._active = val
+                if val and "toggled" in self._handlers:
+                    fn, args = self._handlers["toggled"]
+                    fn(self, *args)
+
+            def get_active(self):
+                return self._active
+
+        class _FakeStyleCtx:
+            def __init__(self):
+                self.classes = set()
+
+            def add_class(self, c):
+                self.classes.add(c)
+
+            def remove_class(self, c):
+                self.classes.discard(c)
+
+        tbox = _MiniWidget()
+        tscrolled = _MiniWidget()
+        p_full1 = {
+            "key": "/set/parts:sda",
+            "dir": "/set",
+            "realpath": "/set",
+            "kind": "root_full",
+            "display_time": "2026-11-01 10:00",
+            "complete": True,
+        }
+        p_diff1 = {
+            "key": "/set/snapshots/d1/parts:sda",
+            "dir": "/set/snapshots/d1",
+            "realpath": "/set/snapshots/d1",
+            "kind": "diff",
+            "display_time": "2026-11-08 10:00",
+            "complete": True,
+            "base_resolved_realpath": "/set",
+        }
+        r_full1 = _MiniWidget()
+        r_diff1 = _MiniWidget()
+        panel = {
+            "timeline_box": tbox,
+            "timeline_scrolled": tscrolled,
+            "timeline_nodes": {},
+            # points stored newest-first on panel["points"]
+            "points": [p_diff1, p_full1],
+            "latest_key": p_diff1["key"],
+            "selected_key": p_diff1["key"],
+            "radios": {p_diff1["key"]: r_diff1, p_full1["key"]: r_full1},
+            "scope_radios": {"all": _MiniWidget(), "one": _MiniWidget()},
+            "scope": "all",
+            "hint": _MiniWidget(),
+        }
+        dummy = mock.MagicMock()
+        dummy.rp_panels = {Mode.RESTORE: panel}
+        dummy._rp_rebuilding = False
+        dummy._add_css_class = lambda w, *cls: None
+        dummy._on_rp_timeline_node_clicked = lambda *a: handler_mod.Handler._on_rp_timeline_node_clicked(dummy, *a)
+        dummy._update_recovery_point_timeline_styles = lambda m: handler_mod.Handler._update_recovery_point_timeline_styles(dummy, m)
+        dummy._update_recovery_point_hint = lambda m: None
+        r_full1.connect(
+            "toggled",
+            lambda w, m, k: handler_mod.Handler._on_recovery_point_toggled(dummy, w, m, k),
+            Mode.RESTORE,
+            p_full1["key"],
+        )
+
+        with (
+            mock.patch.object(handler_mod.Gtk, "Box", _MiniWidget),
+            mock.patch.object(handler_mod.Gtk, "EventBox", _MiniWidget),
+            mock.patch.object(handler_mod.Gtk, "Label", _MiniWidget),
+            mock.patch.object(handler_mod, "recovery_point_data_bytes", return_value=1024),
+        ):
+            handler_mod.Handler._rebuild_recovery_point_timeline(dummy, Mode.RESTORE)
+
+        # Chronological order: oldest (p_full1) -> newest (p_diff1)
+        self.assertEqual(list(panel["timeline_nodes"].keys()), [p_full1["key"], p_diff1["key"]])
+        for node in panel["timeline_nodes"].values():
+            node["event"].get_style_context = mock.MagicMock(return_value=_FakeStyleCtx())
+
+        # Clicking full1 node activates r_full1 radio and updates selected_key
+        panel["timeline_nodes"][p_full1["key"]]["event"].trigger("button-press-event")
+        self.assertTrue(r_full1.get_active())
+        self.assertEqual(panel["selected_key"], p_full1["key"])
+
+    def test_finish_backup_set_fast_scan_ignores_stale_generation(self):
+        import handler as handler_mod
+
+        active_popup = mock.MagicMock()
+        main_win = mock.MagicMock()
+        dummy = mock.MagicMock()
+        dummy._bset_scan_gen = 5
+        dummy._bset_fast_scan_popup = active_popup
+        dummy._get_builder_object.return_value = main_win
+
+        handler_mod.Handler._finish_backup_set_fast_scan(dummy, 4, "/mnt/backup", {})
+        active_popup.destroy.assert_not_called()
+        main_win.set_sensitive.assert_not_called()
+        dummy._apply_backup_set_scan_result.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

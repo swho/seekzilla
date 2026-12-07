@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QSplitter,
     QStatusBar,
@@ -54,7 +55,12 @@ from ..constants import (
     format_bytes,
     format_duration,
 )
-from ..metadata import PartitionInfo, RescuezillaImage
+from ..metadata import (
+    BackupSetGroup,
+    PartitionInfo,
+    RescuezillaImage,
+    group_images_into_backup_sets,
+)
 from ..recovery import (
     ConflictPolicy,
     PathMode,
@@ -98,6 +104,9 @@ class MainWindow(QMainWindow):
         self._session_mgr = PartitionSessionManager(cache_max_bytes=DEFAULT_CACHE_MAX_BYTES)
 
         self._images: list[RescuezillaImage] = []
+        self._image_groups: list[BackupSetGroup] = []
+        self._current_group: Optional[BackupSetGroup] = None
+        self._timeline_buttons: dict[str, QPushButton] = {}
         self._current_image: Optional[RescuezillaImage] = None
         self._current_session: Optional[PartitionSession] = None
 
@@ -245,11 +254,11 @@ class MainWindow(QMainWindow):
         left_split = QSplitter(Qt.Orientation.Vertical)
         main_split.addWidget(left_split)
 
-        # 1. 映像清單
-        img_box = QGroupBox("1. Rescuezilla 映像清單")
+        # 1. 映像備份集清單
+        img_box = QGroupBox("1. 映像備份集清單")
         img_layout = QVBoxLayout(img_box)
         self._tbl_images = QTableWidget(0, 4)
-        self._tbl_images.setHorizontalHeaderLabels(["映像名稱", "建立時間", "來源磁碟（型號 / 容量）", "版本"])
+        self._tbl_images.setHorizontalHeaderLabels(["備份集名稱", "最新時間", "來源磁碟（型號 / 容量）", "時間點 / 版本"])
         self._tbl_images.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._tbl_images.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._tbl_images.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -261,6 +270,25 @@ class MainWindow(QMainWindow):
         self._tbl_images.itemSelectionChanged.connect(self._on_image_selected)
         img_layout.addWidget(self._tbl_images)
         left_split.addWidget(img_box)
+
+        # 1.5 時間軸（點選時間點即時切換下方的磁區與檔案樹）
+        self._timeline_box = QGroupBox("時間軸（點擊時間點切換瀏覽，由舊到新）")
+        tl_outer = QVBoxLayout(self._timeline_box)
+        tl_outer.setContentsMargins(6, 4, 6, 4)
+        self._timeline_scroll = QScrollArea()
+        self._timeline_scroll.setWidgetResizable(True)
+        self._timeline_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._timeline_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._timeline_scroll.setFixedHeight(66)
+        self._timeline_inner = QWidget()
+        self._timeline_layout = QHBoxLayout(self._timeline_inner)
+        self._timeline_layout.setContentsMargins(2, 2, 2, 2)
+        self._timeline_layout.setSpacing(4)
+        self._timeline_layout.addWidget(QLabel("請先於上方選擇映像備份集"))
+        self._timeline_layout.addStretch()
+        self._timeline_scroll.setWidget(self._timeline_inner)
+        tl_outer.addWidget(self._timeline_scroll)
+        left_split.addWidget(self._timeline_box)
 
         # 2. 磁區清單
         part_box = QGroupBox("2. 磁區清單與索引管理")
@@ -312,7 +340,7 @@ class MainWindow(QMainWindow):
         part_layout.addLayout(part_btn_row2)
 
         left_split.addWidget(part_box)
-        left_split.setSizes([210, 480])
+        left_split.setSizes([155, 92, 390])
 
         # === 右側：檔案樹與復原控制 ===
         right_panel = QWidget()
@@ -590,14 +618,18 @@ class MainWindow(QMainWindow):
     def _on_scan_finished(self, images: list[RescuezillaImage]) -> None:
         self._btn_scan.setEnabled(True)
         self._images = images
+        self._current_group = None
         self._current_image = None
         self._tbl_parts.setRowCount(0)
         self._populate_images_table()
 
-        if images:
+        if self._image_groups:
             self._tbl_images.selectRow(0)
-            self.statusBar().showMessage(f"已找到 {len(images)} 個 Rescuezilla 映像")
+            self.statusBar().showMessage(
+                f"已找到 {len(self._image_groups)} 個備份集（共 {len(images)} 個時間點）"
+            )
         else:
+            self._render_browser_timeline()
             self.statusBar().showMessage("此目錄內未找到 Rescuezilla 映像（需含 parts 與 *-ptcl-img.*）")
         self._update_part_buttons()
 
@@ -617,22 +649,30 @@ class MainWindow(QMainWindow):
         )
 
     def _populate_images_table(self) -> None:
+        self._image_groups = group_images_into_backup_sets(self._images)
         self._tbl_images.setRowCount(0)
-        for row, img in enumerate(self._images):
+        for row, grp in enumerate(self._image_groups):
             self._tbl_images.insertRow(row)
-            name_item = QTableWidgetItem(self._image_display_name(img))
-            tip = self._image_tooltip(img)
-            if tip:
-                name_item.setToolTip(tip)
+            latest = grp.latest_image
+            if grp.point_count > 1:
+                name_text = grp.display_name
+                name_item = QTableWidgetItem(name_text)
+                name_item.setToolTip(
+                    f"包含 {grp.point_count} 個時間點（點擊下方時間軸切換瀏覽）\n{grp.set_dir}"
+                )
+                ver_txt = f"{grp.point_count} 個時間點 · {latest.rescuezilla_version}"
+            else:
+                name_item = QTableWidgetItem(self._image_display_name(latest))
+                tip = self._image_tooltip(latest)
+                if tip:
+                    name_item.setToolTip(tip)
+                ver_txt = latest.rescuezilla_version
+                if latest.is_diff:
+                    ver_txt = f"{ver_txt}（差異 → 基準：{latest.diff_base_name or '未知'}）"
             self._tbl_images.setItem(row, 0, name_item)
-            self._tbl_images.setItem(row, 1, QTableWidgetItem(img.created_at))
-            self._tbl_images.setItem(row, 2, QTableWidgetItem(f"{img.disk_model} ({img.disk_size_text})"))
-            version_txt = img.rescuezilla_version
-            if img.is_diff:
-                version_txt = f"{version_txt}（差異 → 基準：{img.diff_base_name or '未知'}）"
-            ver_item = QTableWidgetItem(version_txt)
-            if tip:
-                ver_item.setToolTip(tip)
+            self._tbl_images.setItem(row, 1, QTableWidgetItem(latest.created_at))
+            self._tbl_images.setItem(row, 2, QTableWidgetItem(f"{latest.disk_model} ({latest.disk_size_text})"))
+            ver_item = QTableWidgetItem(ver_txt)
             self._tbl_images.setItem(row, 3, ver_item)
 
     def _on_scan_failed(self, msg: str) -> None:
@@ -643,14 +683,93 @@ class MainWindow(QMainWindow):
     def _on_image_selected(self) -> None:
         rows = self._tbl_images.selectionModel().selectedRows()
         if not rows:
+            self._current_group = None
             self._current_image = None
+            self._render_browser_timeline()
             self._tbl_parts.setRowCount(0)
             self._update_part_buttons()
             return
         idx = rows[0].row()
-        if 0 <= idx < len(self._images):
-            self._current_image = self._images[idx]
-            self._populate_partitions_table()
+        if 0 <= idx < len(self._image_groups):
+            grp = self._image_groups[idx]
+            self._current_group = grp
+            self._render_browser_timeline()
+            self._select_timeline_image(grp.latest_image)
+
+    def _render_browser_timeline(self) -> None:
+        while self._timeline_layout.count():
+            item = self._timeline_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._timeline_buttons.clear()
+        grp = self._current_group
+        if grp is None or not grp.points:
+            self._timeline_box.setTitle("時間軸（點擊時間點切換瀏覽，由舊到新）")
+            self._timeline_layout.addWidget(QLabel("請先於上方選擇映像備份集"))
+            self._timeline_layout.addStretch()
+            return
+
+        self._timeline_box.setTitle(f"時間軸：{grp.display_name}（共 {grp.point_count} 個時間點，由舊到新，點擊切換）")
+        for i, pt in enumerate(grp.points):
+            if i > 0:
+                arr = QLabel("→")
+                arr.setStyleSheet("color: #64748b; font-weight: bold;")
+                self._timeline_layout.addWidget(arr)
+            tag = "[差異]" if pt.is_diff else ("[初始完整]" if i == 0 else "[完整]")
+            sz = format_bytes(sum(getattr(p, "compressed_bytes", 0) or 0 for p in getattr(pt, "partitions", ())))
+            time_short = pt.created_at[5:] if len(pt.created_at) >= 16 else (pt.created_at or pt.name)
+            btn = QPushButton(f"{time_short}\n{tag} · {sz}")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setMinimumHeight(44)
+            tip = f"{pt.path}\n建立時間：{pt.created_at}\n類型：{'差異映像' if pt.is_diff else '完整映像'}"
+            if pt.is_diff and pt.diff_base_name:
+                tip += f"\n基準映像：{pt.diff_base_name}"
+            btn.setToolTip(tip)
+            btn.clicked.connect(lambda _chk=False, img=pt: self._select_timeline_image(img))
+            key = os.path.realpath(os.fspath(pt.path))
+            self._timeline_buttons[key] = btn
+            self._timeline_layout.addWidget(btn)
+        self._timeline_layout.addStretch()
+        self._update_browser_timeline_styles()
+
+    def _update_browser_timeline_styles(self) -> None:
+        cur_real = os.path.realpath(os.fspath(self._current_image.path)) if self._current_image else ""
+        base_real = ""
+        if self._current_image is not None and self._current_image.is_diff:
+            bdir = next(
+                (
+                    getattr(p, "diff_base_dir", None)
+                    for p in getattr(self._current_image, "partitions", ())
+                    if getattr(p, "diff_base_dir", None) is not None
+                ),
+                None,
+            )
+            if bdir is not None:
+                base_real = os.path.realpath(os.fspath(bdir))
+        for key, btn in self._timeline_buttons.items():
+            if key == cur_real:
+                btn.setStyleSheet(
+                    "QPushButton { border: 2px solid #0284c7; border-radius: 5px; "
+                    "background-color: #e0f2fe; color: #0c4a6e; font-weight: bold; padding: 3px 8px; }"
+                )
+            elif base_real and key == base_real:
+                btn.setStyleSheet(
+                    "QPushButton { border: 2px solid #059669; border-radius: 5px; "
+                    "background-color: #dcfce7; color: #14532d; padding: 3px 8px; }"
+                )
+            else:
+                btn.setStyleSheet(
+                    "QPushButton { border: 1px solid #94a3b8; border-radius: 5px; "
+                    "background-color: #f8fafc; color: #0f172a; padding: 3px 8px; }"
+                )
+
+    def _select_timeline_image(self, img: RescuezillaImage) -> None:
+        self._current_image = img
+        self._update_browser_timeline_styles()
+        self._populate_partitions_table()
+        kind = "差異" if img.is_diff else "完整"
+        self.statusBar().showMessage(f"已切換時間點：{img.name}（{kind} · {img.created_at}）")
 
     def _populate_partitions_table(self) -> None:
         self._tbl_parts.setRowCount(0)

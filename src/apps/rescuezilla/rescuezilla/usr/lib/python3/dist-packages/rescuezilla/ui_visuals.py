@@ -86,36 +86,42 @@ def _draw_pango_text(
     max_x: Optional[float] = None,
 ) -> None:
     """Draw UTF-8 text centered at (cx, cy) using PangoCairo for CJK fallback."""
-    if Pango is not None and PangoCairo is not None:
-        layout = PangoCairo.create_layout(ctx)
-        weight = "Bold " if bold else ""
-        desc = Pango.FontDescription(f"Sans {weight}{size_pt:.1f}")
-        layout.set_font_description(desc)
-        layout.set_text(text, -1)
-        tw, th = layout.get_pixel_size()
-        x = cx - tw / 2.0
+    ctx.save()
+    try:
+        if Pango is not None and PangoCairo is not None:
+            layout = PangoCairo.create_layout(ctx)
+            weight = "Bold " if bold else ""
+            desc = Pango.FontDescription(f"Sans {weight}{size_pt:.1f}")
+            layout.set_font_description(desc)
+            layout.set_text(text, -1)
+            tw, th = layout.get_pixel_size()
+            x = cx - tw / 2.0
+            if max_x is not None:
+                x = max(4.0, min(max_x - tw - 4.0, x))
+            y = cy - th / 2.0
+            ctx.set_source_rgb(*rgb)
+            ctx.move_to(x, y)
+            PangoCairo.show_layout(ctx, layout)
+            ctx.new_path()
+            return
+        # Headless Cairo fallback (ASCII-only when GI PangoCairo is absent)
+        ctx.select_font_face(
+            "Sans",
+            cairo.FONT_SLANT_NORMAL,
+            cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL,
+        )
+        ctx.set_font_size(size_pt * 1.25)
+        ext = ctx.text_extents(text)
+        x = cx - ext.width / 2.0 - ext.x_bearing
         if max_x is not None:
-            x = max(4.0, min(max_x - tw - 4.0, x))
-        y = cy - th / 2.0
+            x = max(4.0, min(max_x - ext.width - 4.0, x))
+        y = cy - ext.height / 2.0 - ext.y_bearing
         ctx.set_source_rgb(*rgb)
         ctx.move_to(x, y)
-        PangoCairo.show_layout(ctx, layout)
-        return
-    # Headless Cairo fallback (ASCII-only when GI PangoCairo is absent)
-    ctx.select_font_face(
-        "Sans",
-        cairo.FONT_SLANT_NORMAL,
-        cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL,
-    )
-    ctx.set_font_size(size_pt * 1.25)
-    ext = ctx.text_extents(text)
-    x = cx - ext.width / 2.0 - ext.x_bearing
-    if max_x is not None:
-        x = max(4.0, min(max_x - ext.width - 4.0, x))
-    y = cy - ext.height / 2.0 - ext.y_bearing
-    ctx.set_source_rgb(*rgb)
-    ctx.move_to(x, y)
-    ctx.show_text(text)
+        ctx.show_text(text)
+        ctx.new_path()
+    finally:
+        ctx.restore()
 
 
 def get_mode_steps(mode: str) -> List[str]:
@@ -210,6 +216,7 @@ def _draw_mini_glyph(ctx, kind: str, cx: float, cy: float, active: bool = True) 
         _rounded_rect(ctx, cx - 9, cy + 2.5, 18, 5.5, 1.8)
         ctx.set_source_rgb(*_NAVY)
         ctx.fill()
+        ctx.new_path()
         ctx.arc(cx + 5.5, cy + 5.2, 1.4, 0, 2 * math.pi)
         ctx.set_source_rgb(*_EMERALD)
         ctx.fill()
@@ -297,17 +304,20 @@ def _draw_action_arrow(ctx, action: str, x1: float, x2: float, cy: float) -> Non
     ctx.fill()
     mx = (x1 + x2 - 4) / 2.0
     if action in ("pack", "unpack", "scan", "copy", "select"):
+        ctx.new_path()
         ctx.arc(mx, cy - 8.5, 5.0, 0, 2 * math.pi)
         ctx.set_source_rgb(*(_AMBER if action == "scan" else col))
         ctx.fill()
         ctx.set_source_rgb(*_WHITE)
         ctx.set_line_width(1.3)
+        ctx.new_path()
         if action in ("pack", "unpack"):
             ctx.move_to(mx, cy - 11.2)
             ctx.line_to(mx, cy - 5.8)
             ctx.move_to(mx - 2.3, cy - 8.5)
             ctx.line_to(mx + 2.3, cy - 8.5)
         elif action == "scan":
+            ctx.new_path()
             ctx.arc(mx - 0.4, cy - 8.8, 2.0, 0, 2 * math.pi)
         elif action == "copy":
             ctx.move_to(mx - 2.3, cy - 8.5)
@@ -346,6 +356,7 @@ def _draw_stepper_and_diagram(ctx, width: float, height: float, mode: str, step_
     ]
 
     for i in range(n - 1):
+        ctx.new_path()
         ctx.set_line_width(2.2)
         ctx.set_source_rgb(*(_EMERALD if i < step_index else _MUTED_LINE))
         ctx.move_to(xs[i] + r + 1, cy)
@@ -358,10 +369,12 @@ def _draw_stepper_and_diagram(ctx, width: float, height: float, mode: str, step_
         active = i == step_index
 
         if active:
+            ctx.new_path()
             ctx.arc(x, cy, r + 3.2, 0, 2 * math.pi)
             ctx.set_source_rgba(0.01, 0.52, 0.78, 0.22)
             ctx.fill()
 
+        ctx.new_path()
         ctx.arc(x, cy, r, 0, 2 * math.pi)
         if done:
             ctx.set_source_rgb(*_EMERALD)
@@ -410,6 +423,7 @@ def _draw_stepper_and_diagram(ctx, width: float, height: float, mode: str, step_
 
     if diag_w > 0:
         dx = width - diag_w - 6.0
+        ctx.new_path()
         ctx.set_source_rgb(*_MUTED_LINE)
         ctx.set_line_width(1.0)
         ctx.move_to(dx - 4, 7)
@@ -445,6 +459,7 @@ def _draw_status_badge(ctx, size: float, status: str) -> None:
     cx, cy = size / 2.0, size / 2.0
     r = size * 0.42
     if status == "success":
+        ctx.new_path()
         ctx.arc(cx, cy, r, 0, 2 * math.pi)
         ctx.set_source_rgb(*_EMERALD)
         ctx.fill()
@@ -475,6 +490,7 @@ def _draw_status_badge(ctx, size: float, status: str) -> None:
         ctx.arc(cx, cy + r * 0.50, max(1.4, size * 0.06), 0, 2 * math.pi)
         ctx.fill()
     else:
+        ctx.new_path()
         ctx.arc(cx, cy, r, 0, 2 * math.pi)
         ctx.set_source_rgb(*_RED)
         ctx.fill()
@@ -584,6 +600,7 @@ def render_inline_surface(kind: str, size: int = 18):
         ctx.move_to(cx, 6.0)
         ctx.line_to(cx, s - 6.8)
         ctx.stroke()
+        ctx.new_path()
         ctx.arc(cx, s - 4.3, 1.0, 0, 2 * math.pi)
         ctx.fill()
     return surf

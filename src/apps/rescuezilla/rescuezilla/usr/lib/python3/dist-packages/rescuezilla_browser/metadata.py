@@ -848,6 +848,89 @@ def _build_diff_partition(
     )
 
 
+@dataclass
+class BackupSetGroup:
+    """將同一個備份集的完整基準與 snapshots/ 差異／完整時間點歸類為一條時間軸（由舊到新）。"""
+
+    set_dir: Path
+    display_name: str
+    points: list[RescuezillaImage] = field(default_factory=list)
+
+    @property
+    def point_count(self) -> int:
+        return len(self.points)
+
+    @property
+    def latest_image(self) -> RescuezillaImage:
+        return self.points[-1]
+
+
+def _image_chronological_key(img: RescuezillaImage) -> tuple[str, str]:
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})-(\d{4})(?:-(\d{2}))?", img.name or "")
+    if m:
+        ts = f"{m.group(1)} {m.group(2)[:2]}:{m.group(2)[2:]}:{m.group(3) or '00'}"
+        return (ts, img.name)
+    return (img.created_at or "", img.name)
+
+
+def _image_compressed_total_bytes(img: RescuezillaImage) -> int:
+    return sum(p.compressed_bytes for p in img.partitions)
+
+
+def group_images_into_backup_sets(images: list[RescuezillaImage]) -> list[BackupSetGroup]:
+    """依備份集目錄歸類映像清單，每個群組內的 points 依時間由舊到新排列。"""
+    if not images:
+        return []
+    by_real: dict[str, RescuezillaImage] = {
+        os.path.realpath(os.fspath(im.path)): im for im in images
+    }
+    children_by_root: dict[str, list[RescuezillaImage]] = {r: [] for r in by_real}
+    attached: set[str] = set()
+
+    # 第一輪：將 <set_dir>/snapshots/<point> 歸回其所屬 <set_dir>
+    for im in images:
+        real = os.path.realpath(os.fspath(im.path))
+        if im.path.parent.name == "snapshots":
+            parent_root = os.path.realpath(os.fspath(im.path.parent.parent))
+            if parent_root in by_real and parent_root != real:
+                children_by_root[parent_root].append(im)
+                attached.add(real)
+                continue
+        if im.is_diff:
+            base_dir = next(
+                (
+                    getattr(p, "diff_base_dir", None)
+                    for p in getattr(im, "partitions", ())
+                    if getattr(p, "diff_base_dir", None) is not None
+                ),
+                None,
+            )
+            if base_dir is not None:
+                base_real = os.path.realpath(os.fspath(base_dir))
+                if base_real in by_real and base_real != real:
+                    children_by_root[base_real].append(im)
+                    attached.add(real)
+
+    groups: list[BackupSetGroup] = []
+    for im in images:
+        real = os.path.realpath(os.fspath(im.path))
+        if real in attached:
+            continue
+        snaps = sorted(
+            children_by_root.get(real, []),
+            key=_image_chronological_key,
+        )
+        points = [im] + snaps
+        groups.append(
+            BackupSetGroup(
+                set_dir=im.path,
+                display_name=im.name,
+                points=points,
+            )
+        )
+    return groups
+
+
 def _scan_snapshots_subdir(set_dir: Path, seen_real: set[str], images: list[RescuezillaImage]) -> None:
     """掃描備份集目錄底下的 snapshots/<snapshot>（SeekZilla v2.3+ 差異備份結構），忽略符號連結並去重。"""
     snaps = set_dir / "snapshots"

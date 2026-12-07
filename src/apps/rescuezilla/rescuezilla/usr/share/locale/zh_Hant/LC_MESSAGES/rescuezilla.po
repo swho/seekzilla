@@ -2346,3 +2346,18 @@ msgstr "映像檔"
 
 msgid "Intro"
 msgstr "說明"
+
+msgid "(click a Full point to choose Differential base)"
+msgstr "（點擊任一完整時間點可切換差異基準）"
+
+msgid "Click to select this recovery point"
+msgstr "點擊選取此還原時間點"
+
+msgid "Scanning backup folders…"
+msgstr "正在掃描備份資料夾…"
+
+msgid "Click to use this Full point as the Differential base"
+msgstr "點擊改以此完整備份點作為下次差異備份基準"
+
+msgid "1-hop differential: click to select this snapshot's Full base (choose Full to create a new standalone Full point)"
+msgstr "單層差異架構：點擊改選此快照所屬完整基準（若需新的基準請選擇完整備份）"

@@ -273,6 +273,7 @@ class ImageFolderQuery:
                         _("Any other filesystems within the image should be restorable as normal."),
                     )
                     # Only 1 Clonezilla image per folder, so consider the image scanned
+                    self.ignore_folder_set.add(os.path.abspath(dirname))
                     is_image = True
                 elif absolute_path.endswith(".backup"):
                     # The legacy Redo Backup and Recovery v0.9.3-v1.0.4 format was adapted and extended Foxclone, so
@@ -638,12 +639,19 @@ class ImageFolderQuery:
         query_root_keys = []
         try:
             # list files and directories
-            for filename in os.listdir(self.query_path):
+            root_entries = os.listdir(self.query_path)
+            if "parts" in root_entries and isfile(join(self.query_path, "parts")):
+                # Prioritize `parts` so the Clonezilla folder skip fires before any sibling split/img files.
+                root_entries = ["parts"] + [e for e in root_entries if e != "parts"]
+            abs_query_norm = os.path.abspath(self.query_path)
+            for filename in root_entries:
                 if self.is_stop_requested():
                     break
                 abs_base_scan_path = os.path.abspath(join(self.query_path, filename))
                 print("Scanning " + abs_base_scan_path)
                 if isfile(abs_base_scan_path):
+                    if abs_query_norm in self.ignore_folder_set:
+                        continue
                     print("Scanning file " + abs_base_scan_path)
                     keys_before_file = len(self.top_level_image_keys)
                     self.scan_file(abs_base_scan_path, filename)
@@ -664,19 +672,26 @@ class ImageFolderQuery:
                         )
 
                     keys_before = len(self.top_level_image_keys)
-                    for subdir_filename in subdir_list:
-                        if self.is_stop_requested():
-                            break
-                        absolute_path = join(abs_base_scan_path, subdir_filename)
-                        enduser_filename = os.path.join(filename, subdir_filename)
-                        if isfile(absolute_path):
-                            print("Scanning subdir file " + absolute_path)
-                            try:
-                                self.scan_file(absolute_path, enduser_filename)
-                            except Exception:
-                                exception_tracebacks[absolute_path] = (
-                                    traceback.format_exc()
-                                )
+                    if "parts" in subdir_list and isfile(join(abs_base_scan_path, "parts")):
+                        parts_abs = join(abs_base_scan_path, "parts")
+                        try:
+                            self.scan_file(parts_abs, os.path.join(filename, "parts"))
+                        except Exception:
+                            exception_tracebacks[parts_abs] = traceback.format_exc()
+                    if abs_base_scan_path not in self.ignore_folder_set:
+                        for subdir_filename in subdir_list:
+                            if self.is_stop_requested() or abs_base_scan_path in self.ignore_folder_set:
+                                break
+                            absolute_path = join(abs_base_scan_path, subdir_filename)
+                            enduser_filename = os.path.join(filename, subdir_filename)
+                            if isfile(absolute_path):
+                                print("Scanning subdir file " + absolute_path)
+                                try:
+                                    self.scan_file(absolute_path, enduser_filename)
+                                except Exception:
+                                    exception_tracebacks[absolute_path] = (
+                                        traceback.format_exc()
+                                    )
                     new_root_keys = self.top_level_image_keys[keys_before:]
                     if new_root_keys and not self.is_stop_requested():
                         try:

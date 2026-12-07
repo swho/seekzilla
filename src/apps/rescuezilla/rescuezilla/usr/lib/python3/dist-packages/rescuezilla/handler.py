@@ -63,6 +63,7 @@ from parser.sfdisk import Sfdisk
 from utility import (
     ErrorMessageModalPopup,
     BrowseSelectionPopup,
+    PleaseWaitModalPopup,
     Utility,
     AreYouSureModalPopup,
     _,
@@ -996,6 +997,77 @@ def _short_partition_key(pk):
     return re.sub("/", "-", re.sub(r"^/dev/", "", str(pk).strip()))
 
 
+def backup_set_entry_for_base(entry, base_dir=None):
+    """Return `entry` projected onto `base_dir` (if different from latest_full_dir).
+
+    When the user selects an earlier complete Full point on the Step 4
+    timeline as differential base, re-evaluate `.rzbhash` status and display
+    time for that Full point (cached per base path on `entry`).
+    """
+    entry = entry if isinstance(entry, dict) else {}
+    if not base_dir or not entry:
+        return entry
+    norm_base = os.path.normpath(str(base_dir))
+    latest_norm = os.path.normpath(str(entry.get("latest_full_dir") or ""))
+    if not norm_base or norm_base == latest_norm:
+        return entry
+    point = None
+    for p in entry.get("timeline") or []:
+        if (
+            os.path.normpath(str(p.get("path") or "")) == norm_base
+            and p.get("kind") in ("full", "root_full")
+            and p.get("complete", True) is not False
+        ):
+            point = p
+            break
+    if point is None:
+        return entry
+    cache = entry.setdefault("_base_status_cache", {})
+    if norm_base not in cache:
+        bh = globals().get("block_hash")
+        status = (
+            bh.inspect_base_dir_bhash_status(norm_base)
+            if bh is not None and os.path.isdir(norm_base)
+            else None
+        )
+        bhash_parts = list((status or {}).get("bhash_parts") or ())
+        ptcl_parts = list((status or {}).get("ptcl_parts") or ())
+        missing_images = list((status or {}).get("missing_images") or ())
+        missing_bytes = int((status or {}).get("total_missing_compressed_bytes") or 0)
+        not_idx = ""
+        if status is not None and not bhash_parts and not missing_images:
+            not_idx = entry.get("not_indexable_reason") or _(
+                "no Partclone image that can be indexed"
+            )
+        known_parts = sorted(set(bhash_parts) | set(ptcl_parts))
+        old_cand = entry.get("preview_candidate") or {}
+        old_drives = list((old_cand.get("base_dirs_by_drive") or {}).keys())
+        cand_dirs = {dk: norm_base for dk in old_drives} if old_drives else {}
+        cand_parts = {dk: known_parts for dk in old_drives} if old_drives else {}
+        new_cand = dict(old_cand)
+        if cand_dirs:
+            new_cand["base_dirs_by_drive"] = cand_dirs
+            new_cand["base_dir"] = norm_base
+            new_cand["base_parts_by_drive"] = cand_parts
+        projected = dict(entry)
+        projected.update(
+            {
+                "latest_full_dir": point.get("path") or norm_base,
+                "latest_full_display": point.get("display_time") or entry.get("latest_full_display") or "?",
+                "latest_full_is_root": bool(point.get("is_root")),
+                "bhash_parts": bhash_parts,
+                "missing_images": missing_images,
+                "missing_bhash_bytes": missing_bytes,
+                "has_any_bhash": bool(bhash_parts),
+                "not_indexable_reason": not_idx,
+                "known_parts": known_parts or list(entry.get("known_parts") or ()),
+                "preview_candidate": new_cand if old_cand else entry.get("preview_candidate"),
+            }
+        )
+        cache[norm_base] = projected
+    return cache[norm_base]
+
+
 def backup_set_index_state(entry):
     """Index (.rzbhash) state of a backup-set folder's differential base.
 
@@ -1137,7 +1209,9 @@ def backup_set_summary_line(entry):
     )
 
 
-def backup_set_timeline_model(entry, action, max_points=4, now=None):
+def backup_set_timeline_model(
+    entry, action, max_points=4, now=None, selected_base_dir=None
+):
     """Blocks of the Step 4 card timeline for the selected option (oldest -> newest).
 
     `action`: "new_full" (entry ignored: only this backup), "existing_full" or
@@ -1169,13 +1243,34 @@ def backup_set_timeline_model(entry, action, max_points=4, now=None):
         return model
     points = list(reversed(list(entry.get("timeline") or [])))  # oldest first
     base_idx = None
-    index_state = backup_set_index_state(entry)["state"]
+    eff_entry = (
+        backup_set_entry_for_base(entry, selected_base_dir)
+        if action == "existing_diff" and selected_base_dir
+        else entry
+    )
+    index_state = backup_set_index_state(eff_entry)["state"]
     blocked = action == "existing_diff" and index_state in ("drifted", "no_full", "not_indexable")
-    if action == "existing_diff" and not blocked and entry.get("latest_full_dir"):
-        base_norm = os.path.normpath(entry["latest_full_dir"])
+    target_base = (
+        selected_base_dir
+        or eff_entry.get("latest_full_dir")
+        or entry.get("latest_full_dir")
+    )
+    if action == "existing_diff" and not blocked and target_base:
+        base_norm = os.path.normpath(target_base)
         for i, p in enumerate(points):
-            if os.path.normpath(str(p.get("path") or "")) == base_norm:
+            if (
+                os.path.normpath(str(p.get("path") or "")) == base_norm
+                and p.get("kind") in ("full", "root_full")
+                and p.get("complete", True) is not False
+            ):
                 base_idx = i
+                break
+        if base_idx is None and entry.get("latest_full_dir"):
+            fallback_norm = os.path.normpath(entry["latest_full_dir"])
+            for i, p in enumerate(points):
+                if os.path.normpath(str(p.get("path") or "")) == fallback_norm:
+                    base_idx = i
+                    break
     limit = max(1, int(max_points))
     n = len(points)
     if n <= limit:
@@ -1306,19 +1401,29 @@ def backup_set_index_notice(entry, format_bytes=None):
     return "", False
 
 
-def backup_set_partition_plan(drive_key, action, entry, parts, parent_dir=""):
+def backup_set_partition_plan(
+    drive_key, action, entry, parts, parent_dir="", base_dir=None
+):
     """What happens to every selected partition of one drive (Step 4 card).
 
     Returns {"rows": [{"partition", "short_part", "details", "outcome"}],
     "lines": [...plain lines...], "omitted": [...], "saved_to": str}.
     """
     parts = parts or {}
-    entry = entry if isinstance(entry, dict) else None
+    entry = backup_set_entry_for_base(entry, base_dir) if isinstance(entry, dict) else None
     rows = []
     omitted = []
     if action == "existing_diff" and entry is not None:
+        cand = entry.get("preview_candidate")
+        if base_dir and isinstance(cand, dict):
+            # Ensure per-drive preview uses exact selected base_dir even for legacy entry dicts
+            cand = dict(cand)
+            cand_dirs = dict(cand.get("base_dirs_by_drive") or {})
+            cand_dirs[drive_key] = base_dir
+            cand["base_dirs_by_drive"] = cand_dirs
+            cand["base_dir"] = base_dir
         preview = build_differential_partition_preview(
-            [drive_key], {drive_key: parts}, entry.get("preview_candidate")
+            [drive_key], {drive_key: parts}, cand
         )
         drive = next((d for d in preview["drives"] if d["drive"] == drive_key), None)
         by_part = {e["partition"]: e for e in (drive or {}).get("partitions") or []}
@@ -1424,13 +1529,18 @@ def bhash_build_cancel_summary(work, built, skipped=(), errors=(), index_state="
 def backup_set_choice_description(choice, entry=None, indexed=False):
     """Plain description of a per-drive Step 4 choice (used by Step 7)."""
     action = (choice or {}).get("action", "new_full")
-    name = (entry or {}).get("set_name") or os.path.basename(
+    eff_entry = (
+        backup_set_entry_for_base(entry, (choice or {}).get("base_dir"))
+        if action == "existing_diff" and entry is not None
+        else entry
+    )
+    name = (eff_entry or {}).get("set_name") or os.path.basename(
         os.path.normpath(str((choice or {}).get("set_dir") or "?"))
     )
     if action == "existing_diff":
         return _(
             "Differential backup into the existing folder {name}: only the changes since {base} are saved."
-        ).format(name=name, base=backup_set_base_label(entry))
+        ).format(name=name, base=backup_set_base_label(eff_entry))
     if action == "existing_full":
         return _(
             "New Full point in the existing folder {name} (its earlier backups are kept)."
@@ -1466,6 +1576,10 @@ SEEKZILLA_STEP4_CSS = """
 .rz-tl-block { border: 1px solid #94a3b8; border-radius: 4px;
                background-color: #f8fafc; color: #0f172a; }
 .rz-tl-base { border: 3px solid #1d4ed8; background-color: #e0e7ff; }
+.rz-tl-clickable { border-width: 1.5px; }
+.rz-tl-selected { border: 2px solid #0284c7; background-color: #e0f2fe; color: #0c4a6e; }
+.rz-tl-rp-node { border: 1px solid #cbd5e1; border-radius: 5px;
+                 background-color: #f8fafc; color: #0f172a; }
 .rz-tl-incomplete { border-style: dashed; background-color: #f1f5f9; color: #94a3b8; }
 .rz-tl-older { border-style: dotted; background-color: #ffffff; color: #475569; }
 .rz-tl-this { border: 2px dashed #c2410c; background-color: #fff7ed; color: #7c2d12; }
@@ -1536,25 +1650,26 @@ def validate_backup_set_choices(drive_keys, choices, entries_by_drive, destinati
                 old=entry.get("base_drive_name") or "?",
                 new=re.sub(r"^/dev/", "", str(dk)),
             )
-        if entry.get("has_complete_full") is False:
+        eff = backup_set_entry_for_base(entry, choice.get("base_dir"))
+        if eff.get("has_complete_full") is False:
             return _(
                 "{dk}: only the changes cannot be saved into {name}: {reason}.\n\n"
                 "An interrupted or failed backup is never used as a base. Choose Full "
                 "(a new Full point in this folder) or New backup folder for this drive."
-            ).format(dk=dk, name=entry.get("set_name"), reason=entry.get("not_ready_reason") or "?")
-        if entry.get("not_indexable_reason"):
+            ).format(dk=dk, name=eff.get("set_name"), reason=eff.get("not_ready_reason") or "?")
+        if eff.get("not_indexable_reason"):
             return _(
                 "{dk}: only the changes cannot be saved into {name}: {reason}.\n\n"
                 "Choose Full (a new Full point in this folder) or New backup folder "
                 "for this drive."
-            ).format(dk=dk, name=entry.get("set_name"), reason=entry.get("not_indexable_reason"))
-        if not entry.get("has_any_bhash"):
+            ).format(dk=dk, name=eff.get("set_name"), reason=eff.get("not_indexable_reason"))
+        if not eff.get("has_any_bhash"):
             return _(
                 "{dk}: to save only the changes into {name}, the index of its base "
                 "({base}) must be built first.\n\nClick Build Index… next to the folder "
                 "(your backup files are only read, never changed), or choose Full or New "
                 "backup folder for this drive."
-            ).format(dk=dk, name=entry.get("set_name"), base=backup_set_base_label(entry))
+            ).format(dk=dk, name=eff.get("set_name"), base=backup_set_base_label(eff))
     return None
 
 
@@ -1835,6 +1950,7 @@ class Handler:
         self.set_support_information_linkbutton_visible(False)
         self.set_patreon_call_to_action_visible(False)
         self._browser_proc = None
+        self._install_backup_step4_css()
         self._wizard_step_headers = ui_visuals.install_wizard_step_headers(self.builder)
         self._summary_status_icons = ui_visuals.install_summary_status_icons(self.builder)
         # TODO: Remove the need to set this variable to None
@@ -3384,6 +3500,7 @@ class Handler:
             print("Cancelling current operations.")
             if self.image_folder_query.is_image_folder_query_in_progress():
                 self.image_folder_query.cancel_image_folder_query()
+            self._cancel_backup_set_fast_scan()
             if self.clone_manager.is_clone_in_progress():
                 self.clone_manager.cancel_clone()
             if self.restore_manager.is_restore_in_progress():
@@ -3954,7 +4071,10 @@ class Handler:
                 + _("Please select a different folder."),
             )
         else:
-            self.image_folder_query.query_folder(text)
+            if self.mode == Mode.BACKUP:
+                self._start_backup_set_fast_scan(text)
+            else:
+                self.image_folder_query.query_folder(text)
 
     # ------------------------------------------------------------------
     # SeekZilla v2.3: Recovery Point panels (Restore / Verify / Image
@@ -4056,6 +4176,18 @@ class Handler:
             radio_one.connect("toggled", self._on_recovery_point_scope_toggled, mode, "one")
             vbox.pack_start(scope_box, False, False, 0)
 
+        rp_timeline_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        rp_timeline_box.set_border_width(2)
+        rp_timeline_scrolled = Gtk.ScrolledWindow()
+        rp_timeline_scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        rp_timeline_scrolled.set_shadow_type(Gtk.ShadowType.NONE)
+        rp_timeline_scrolled.set_min_content_height(56)
+        rp_timeline_scrolled.set_max_content_height(68)
+        rp_timeline_scrolled.set_propagate_natural_height(True)
+        rp_timeline_scrolled.set_no_show_all(True)
+        rp_timeline_scrolled.add(rp_timeline_box)
+        vbox.pack_start(rp_timeline_scrolled, False, False, 2)
+
         rows_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         rows_box.set_border_width(4)
         viewport = Gtk.Viewport()
@@ -4106,6 +4238,9 @@ class Handler:
             "scope_box": scope_box,
             "scope_radios": scope_radios,
             "scope": "all",
+            "timeline_scrolled": rp_timeline_scrolled,
+            "timeline_box": rp_timeline_box,
+            "timeline_nodes": collections.OrderedDict(),
             "scrolled": scrolled,
             "rows_box": rows_box,
             "header_grid": header_grid,
@@ -4319,7 +4454,7 @@ class Handler:
             )[1]
             # Recovery points first (up to the configured maximum), the image
             # table keeps at least ~3 rows; below that both shrink to a floor.
-            list_target = min(rows_natural, fit["list_max_content"], max(72, room - 110))
+            list_target = min(rows_natural, fit["list_max_content"], max(58, room - 110))
             table_target = max(56, room - list_target)
             if abs(list_target - list_cur) > 2:
                 # GTK requires min <= max at every step.
@@ -4432,9 +4567,13 @@ class Handler:
                 )
                 if panel["scope_box"] is not None:
                     panel["scope_box"].set_visible(False)
+                if panel.get("timeline_scrolled") is not None:
+                    panel["timeline_scrolled"].set_visible(False)
                 panel["scrolled"].set_visible(False)
                 panel["header_grid"].set_visible(False)
                 panel["hint"].set_visible(False)
+            elif panel.get("timeline_scrolled") is not None:
+                panel["timeline_scrolled"].set_visible(False)
             return
         intros = {
             Mode.RESTORE: _(
@@ -4545,6 +4684,7 @@ class Handler:
             self._rp_rebuilding = False
         box.pack_start(grid, False, False, 0)
         grid.show_all()
+        self._rebuild_recovery_point_timeline(mode)
         self._update_recovery_point_hint(mode)
         # The new rows are not allocated yet: scroll once they are (and again
         # after every later allocation, e.g. a window resize).
@@ -4612,6 +4752,134 @@ class Handler:
             traceback.print_exc()
         return False
 
+    def _rebuild_recovery_point_timeline(self, mode):
+        """Render chronological clickable horizontal timeline above Step 2 rows."""
+        panel = (getattr(self, "rp_panels", None) or {}).get(mode)
+        if not panel:
+            return
+        tbox = panel.get("timeline_box")
+        tscrolled = panel.get("timeline_scrolled")
+        if tbox is None:
+            return
+        esc = GObject.markup_escape_text
+        for child in list(tbox.get_children()):
+            tbox.remove(child)
+            child.destroy()
+        panel["timeline_nodes"] = collections.OrderedDict()
+        points = list(reversed(list(panel.get("points") or [])))  # oldest -> newest
+        if not points:
+            if tscrolled is not None:
+                tscrolled.set_visible(False)
+            return
+        ui_mod = globals().get("ui_visuals")
+        for idx, point in enumerate(points):
+            if idx:
+                arrow = Gtk.Label(label="→")
+                self._add_css_class(arrow, "rz-tl-arrow")
+                tbox.pack_start(arrow, False, False, 0)
+            key = point.get("key")
+            event = Gtk.EventBox()
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            inner.set_border_width(4)
+            selectable = recovery_point_is_selectable(point)
+            self._add_css_class(event, "rz-tl-rp-node")
+            if not recovery_point_is_complete(point):
+                self._add_css_class(event, "rz-tl-incomplete")
+            elif selectable:
+                self._add_css_class(event, "rz-tl-clickable")
+
+            top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
+            if ui_mod is not None:
+                if not recovery_point_is_complete(point):
+                    ikind = "warning"
+                elif point.get("kind") == "diff":
+                    ikind = "point_diff"
+                elif point.get("kind") == "root_full":
+                    ikind = "point_initial"
+                else:
+                    ikind = "point_full"
+                ic = ui_mod.make_inline_icon(ikind, 14)
+                if ic is not None:
+                    top_row.pack_start(ic, False, False, 0)
+            time_lbl = Gtk.Label()
+            disp = str(point.get("display_time") or "?")
+            latest_tag = " ★" if key == panel.get("latest_key") else ""
+            time_lbl.set_markup("<small><b>" + esc(disp + latest_tag) + "</b></small>")
+            top_row.pack_start(time_lbl, False, False, 0)
+            inner.pack_start(top_row, False, False, 0)
+
+            size = recovery_point_data_bytes(point.get("dir"))
+            size_txt = Utility.human_readable_filesize(size) if size is not None else "?"
+            sub_lbl = Gtk.Label()
+            sub_lbl.set_markup(
+                "<small>" + esc(recovery_point_kind_tag(point) + " · " + size_txt) + "</small>"
+            )
+            inner.pack_start(sub_lbl, False, False, 0)
+
+            tip = point.get("dir") or ""
+            if point.get("kind") == "diff":
+                tip += "\n" + _("Base: {base}").format(base=recovery_point_base_text(point) or "?")
+            if not recovery_point_is_complete(point):
+                tip += "\n" + _("Incomplete: {reason}").format(
+                    reason=point.get("incomplete_reason") or "?"
+                )
+            elif selectable:
+                tip += "\n" + _("Click to select this recovery point")
+            event.set_tooltip_text(tip)
+            event.add(inner)
+            if selectable and hasattr(event, "connect"):
+                try:
+                    from gi.repository import Gdk
+
+                    if hasattr(event, "add_events"):
+                        event.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+                except Exception:
+                    pass
+                event.connect("button-press-event", self._on_rp_timeline_node_clicked, mode, key)
+            panel["timeline_nodes"][key] = {"event": event, "point": point}
+            tbox.pack_start(event, False, False, 0)
+        tbox.show_all()
+        if tscrolled is not None:
+            tscrolled.set_visible(True)
+        self._update_recovery_point_timeline_styles(mode)
+
+    def _update_recovery_point_timeline_styles(self, mode):
+        panel = (getattr(self, "rp_panels", None) or {}).get(mode)
+        if not panel:
+            return
+        nodes = panel.get("timeline_nodes") or {}
+        if not nodes:
+            return
+        sel_key = panel.get("selected_key")
+        sel_point = find_recovery_point(panel.get("points"), sel_key)
+        base_real = None
+        if sel_point and sel_point.get("kind") == "diff":
+            bdir = sel_point.get("base_resolved_realpath")
+            if bdir:
+                base_real = os.path.normpath(bdir)
+        for key, item in nodes.items():
+            ev = item["event"]
+            pt = item["point"]
+            try:
+                ctx = ev.get_style_context()
+            except AttributeError:
+                continue
+            ctx.remove_class("rz-tl-selected")
+            ctx.remove_class("rz-tl-base")
+            if key == sel_key:
+                ctx.add_class("rz-tl-selected")
+            elif base_real and os.path.normpath(str(pt.get("realpath") or pt.get("dir") or "")) == base_real:
+                ctx.add_class("rz-tl-base")
+
+    def _on_rp_timeline_node_clicked(self, _widget, _event, mode, key):
+        panel = (getattr(self, "rp_panels", None) or {}).get(mode)
+        if not panel:
+            return False
+        radio = (panel.get("radios") or {}).get(key)
+        if radio is not None and getattr(radio, "get_sensitive", lambda: True)():
+            radio.set_active(True)
+        return True
+
     def _on_recovery_point_toggled(self, radio, mode, key):
         if getattr(self, "_rp_rebuilding", False) or not radio.get_active():
             return
@@ -4624,6 +4892,7 @@ class Handler:
             one = panel["scope_radios"].get("one")
             if one is not None:
                 one.set_active(True)
+        self._update_recovery_point_timeline_styles(mode)
         self._update_recovery_point_hint(mode)
 
     def _on_recovery_point_scope_toggled(self, radio, mode, scope):
@@ -4799,6 +5068,8 @@ class Handler:
         self._bset_rebuilding = False
         self._bset_last_parent_dir = None
         self._bset_user_choice_drives = set()
+        self._bset_scan_gen = 0
+        self._bset_fast_scan_popup = None
         self._legacy_step4_tree_scrolled = None
         self._init_diff_compression_warning_label()
         self._init_backup_step5_preview()
@@ -5146,13 +5417,24 @@ class Handler:
         return getattr(self, "backup_parent_dir", None) or ""
 
     @staticmethod
-    def _make_backup_set_choice(action, entry):
+    def _make_backup_set_choice(action, entry, base_dir=None):
         if action == "new_full" or entry is None:
             return {"action": "new_full", "set_dir": None}
         choice = {"action": action, "set_dir": entry.get("set_dir")}
         if action == "existing_diff":
-            # Always the backup set's NEWEST Full point (root or snapshots/*-full).
-            choice["base_dir"] = entry.get("latest_full_dir")
+            # Explicit clicked Full base if valid in timeline; else newest Full point.
+            chosen_base = entry.get("latest_full_dir")
+            if base_dir:
+                norm = os.path.normpath(str(base_dir))
+                for p in entry.get("timeline") or []:
+                    if (
+                        os.path.normpath(str(p.get("path") or "")) == norm
+                        and p.get("kind") in ("full", "root_full")
+                        and p.get("complete", True) is not False
+                    ):
+                        chosen_base = p.get("path") or base_dir
+                        break
+            choice["base_dir"] = chosen_base
         return choice
 
     def refresh_backup_set_cards(self, preserve_selection=True):
@@ -5166,12 +5448,6 @@ class Handler:
         the newest matching folder, or New Folder when nothing matches.
         """
         parent_dir = self._get_backup_parent_dir()
-        prev_parent = getattr(self, "_bset_last_parent_dir", None)
-        same_parent = prev_parent is not None and os.path.normpath(
-            prev_parent or "."
-        ) == os.path.normpath(parent_dir or ".")
-        user_drives = getattr(self, "_bset_user_choice_drives", None) or set()
-        previous = dict(getattr(self, "bset_choices", None) or {}) if preserve_selection else {}
         keys = self._get_backup_drive_keys()
         drive_state = getattr(getattr(self, "drive_query", None), "drive_state", None) or {}
         parts_by_drive = getattr(self, "partitions_to_backup_by_drive", None) or None
@@ -5182,6 +5458,16 @@ class Handler:
         except Exception:
             traceback.print_exc()
             scan = {"drives": {}, "other_backups_count": 0, "legacy_flat_diff_count": 0}
+        self._apply_backup_set_scan_result(parent_dir, scan, preserve_selection=preserve_selection)
+
+    def _apply_backup_set_scan_result(self, parent_dir, scan, preserve_selection=True):
+        prev_parent = getattr(self, "_bset_last_parent_dir", None)
+        same_parent = prev_parent is not None and os.path.normpath(
+            prev_parent or "."
+        ) == os.path.normpath(parent_dir or ".")
+        user_drives = getattr(self, "_bset_user_choice_drives", None) or set()
+        previous = dict(getattr(self, "bset_choices", None) or {}) if preserve_selection else {}
+        keys = self._get_backup_drive_keys()
         self.bset_scan = scan
         self._bset_last_parent_dir = parent_dir
         drives = scan.get("drives") or {}
@@ -5198,11 +5484,20 @@ class Handler:
                     choice = self._make_backup_set_choice("new_full", None)
                 else:
                     entry = find_backup_set_entry(entries, prev.get("set_dir"))
-                    if entry is not None and not (
-                        prev.get("action") == "existing_diff"
-                        and backup_set_diff_disabled_reason(entry)
-                    ):
-                        choice = self._make_backup_set_choice(prev.get("action"), entry)
+                    if entry is not None:
+                        prev_base = prev.get("base_dir")
+                        eff_entry = (
+                            backup_set_entry_for_base(entry, prev_base)
+                            if prev.get("action") == "existing_diff" and prev_base
+                            else entry
+                        )
+                        if not (
+                            prev.get("action") == "existing_diff"
+                            and backup_set_diff_disabled_reason(eff_entry)
+                        ):
+                            choice = self._make_backup_set_choice(
+                                prev.get("action"), entry, base_dir=prev_base
+                            )
             if choice is None:
                 default = dinfo.get("default_choice") or {}
                 entry = find_backup_set_entry(entries, default.get("set_dir"))
@@ -5214,6 +5509,87 @@ class Handler:
         self.bset_entries_by_drive = entries_by_drive
         self.bset_choices = choices
         self._rebuild_backup_set_cards()
+
+    def _cancel_backup_set_fast_scan(self):
+        self._bset_scan_gen = getattr(self, "_bset_scan_gen", 0) + 1
+        popup = getattr(self, "_bset_fast_scan_popup", None)
+        if popup is not None:
+            self._bset_fast_scan_popup = None
+            try:
+                popup.destroy()
+            except Exception:
+                pass
+        win = self._get_builder_object("main_window")
+        if win is not None and hasattr(win, "set_sensitive"):
+            win.set_sensitive(True)
+
+    def _start_backup_set_fast_scan(self, path):
+        """Lightweight Step 4 destination scan (never spawns slow ImageFolderQuery)."""
+        self._cancel_backup_set_fast_scan()
+        ifq = getattr(self, "image_folder_query", None)
+        if ifq is not None:
+            ifq.query_path = path
+        lbl = self._get_builder_object("backup_folder_label")
+        if lbl is not None and hasattr(lbl, "set_text"):
+            lbl.set_text(path)
+        self._bset_scan_gen = getattr(self, "_bset_scan_gen", 0) + 1
+        gen = self._bset_scan_gen
+        keys = self._get_backup_drive_keys()
+        drive_state = getattr(getattr(self, "drive_query", None), "drive_state", None) or {}
+        parts_by_drive = getattr(self, "partitions_to_backup_by_drive", None) or None
+
+        win = self._get_builder_object("main_window")
+        popup = None
+        if (
+            win is not None
+            and hasattr(Gtk, "Dialog")
+            and not isinstance(Gtk, types.SimpleNamespace)
+        ):
+            try:
+                win.set_sensitive(False)
+                popup = PleaseWaitModalPopup(
+                    self.builder,
+                    title=_("Please wait…"),
+                    message=_("Scanning backup folders…"),
+                    on_close_callback=self._cancel_backup_set_fast_scan,
+                )
+                self._bset_fast_scan_popup = popup
+                popup.show()
+            except Exception:
+                traceback.print_exc()
+                popup = None
+                self._bset_fast_scan_popup = None
+                if hasattr(win, "set_sensitive"):
+                    win.set_sensitive(True)
+
+        def _worker():
+            try:
+                scan = backup_set.discover_per_drive_backup_sets(
+                    path, keys, drive_state, parts_by_drive
+                )
+            except Exception:
+                traceback.print_exc()
+                scan = {"drives": {}, "other_backups_count": 0, "legacy_flat_diff_count": 0}
+            GLib.idle_add(self._finish_backup_set_fast_scan, gen, path, scan)
+
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+
+    def _finish_backup_set_fast_scan(self, gen, path, scan):
+        if gen != getattr(self, "_bset_scan_gen", 0):
+            return False
+        popup = getattr(self, "_bset_fast_scan_popup", None)
+        if popup is not None:
+            self._bset_fast_scan_popup = None
+            try:
+                popup.destroy()
+            except Exception:
+                pass
+        win = self._get_builder_object("main_window")
+        if win is not None and hasattr(win, "set_sensitive"):
+            win.set_sensitive(True)
+        self._apply_backup_set_scan_result(path, scan, preserve_selection=True)
+        return False
 
     def refresh_differential_base_images(self, preserve_selection=True):
         """Backwards-compatible name used by the folder scan callback."""
@@ -5503,19 +5879,37 @@ class Handler:
             )
         if entry is None:
             action = "new_full"
-        model = backup_set_timeline_model(entry, action, max_points=SEEKZILLA_TIMELINE_MAX_POINTS)
+        selected_base_dir = choice.get("base_dir")
+        eff_entry = (
+            backup_set_entry_for_base(entry, selected_base_dir)
+            if action == "existing_diff" and entry is not None
+            else entry
+        )
+        model = backup_set_timeline_model(
+            entry,
+            action,
+            max_points=6,
+            selected_base_dir=selected_base_dir if action == "existing_diff" else None,
+        )
         if action == "new_full":
             title = _("Timeline: new backup folder")
         else:
             title = _("Timeline of {folder}").format(folder=entry.get("set_name") or "?")
+            full_cnt = sum(
+                1
+                for p in (entry.get("timeline") or [])
+                if p.get("kind") in ("full", "root_full") and p.get("complete", True) is not False
+            )
+            if full_cnt >= 2:
+                title += " " + _("(click a Full point to choose Differential base)")
         lines = []
-        blocked = backup_set_blocked_text(entry, dk) if action == "existing_diff" else ""
+        blocked = backup_set_blocked_text(eff_entry, dk) if action == "existing_diff" else ""
         if blocked:
             lines.append("<b>" + esc(blocked) + "</b>")
         else:
             notice, blocking = "", False
             if action == "existing_diff":
-                notice, blocking = backup_set_index_notice(entry, self._format_bytes)
+                notice, blocking = backup_set_index_notice(eff_entry, self._format_bytes)
             if blocking:
                 # Next is refused until the index exists: say that first.
                 lines.append("<b>" + esc(notice) + "</b>")
@@ -5525,7 +5919,7 @@ class Handler:
                             "Once the index is built, this backup saves only the changes since the Full backup of {date}."
                         ).format(
                             date=(model.get("base") or {}).get("display_time")
-                            or entry.get("latest_full_display")
+                            or eff_entry.get("latest_full_display")
                             or "?"
                         )
                     )
@@ -5538,7 +5932,12 @@ class Handler:
                 lines.append(esc(model["explanation"]))
             try:
                 plan = backup_set_partition_plan(
-                    dk, action, entry, parts, parent_dir=self._get_backup_parent_dir()
+                    dk,
+                    action,
+                    entry,
+                    parts,
+                    parent_dir=self._get_backup_parent_dir(),
+                    base_dir=selected_base_dir if action == "existing_diff" else None,
                 )
             except Exception:
                 traceback.print_exc()
@@ -5552,7 +5951,48 @@ class Handler:
         """Text below the timeline of a card (explanation, index notice, partitions)."""
         return self._backup_set_card_view(dk)[2]
 
-    def _render_timeline_blocks(self, box, model):
+    def _on_backup_timeline_node_clicked(self, _widget, _event, dk, entry, point):
+        """Select a Full point on the Step 4 timeline as the differential base."""
+        if getattr(self, "diff_bhash_build_in_progress", False):
+            return False
+        if not entry or not point or point.get("complete", True) is False:
+            return False
+        card = (getattr(self, "bset_cards", None) or {}).get(dk)
+        set_dir = entry.get("set_dir")
+        if card and set_dir in card.get("diff_disabled", ()):
+            return False
+        target_base = None
+        if point.get("kind") in ("full", "root_full"):
+            target_base = point.get("path")
+        elif point.get("kind") == "diff":
+            breal = point.get("base_resolved_realpath")
+            if breal:
+                bnorm = os.path.normpath(breal)
+                for p in entry.get("timeline") or []:
+                    if (
+                        os.path.normpath(str(p.get("realpath") or p.get("path") or "")) == bnorm
+                        and p.get("kind") in ("full", "root_full")
+                        and p.get("complete", True) is not False
+                    ):
+                        target_base = p.get("path")
+                        break
+        if not target_base:
+            return False
+        self.bset_choices[dk] = self._make_backup_set_choice(
+            "existing_diff", entry, base_dir=target_base
+        )
+        self._bset_user_choice_drives.add(dk)
+        radio = (card or {}).get("radios", {}).get(("existing_diff", set_dir))
+        if radio is not None and not radio.get_active():
+            self._bset_rebuilding = True
+            try:
+                radio.set_active(True)
+            finally:
+                self._bset_rebuilding = False
+        self._update_backup_set_widgets()
+        return True
+
+    def _render_timeline_blocks(self, box, model, dk=None, entry=None):
         """Draw the timeline `model` (backup_set_timeline_model) into the HBox `box`."""
         esc = GObject.markup_escape_text
         for child in list(box.get_children()):
@@ -5570,6 +6010,15 @@ class Handler:
             inner.set_border_width(4)
             kind = block["kind"]
             classes = ["rz-tl-block"]
+            point = block.get("point") or {}
+            can_click = (
+                dk is not None
+                and entry is not None
+                and kind == "point"
+                and block.get("complete", True)
+                and not entry.get("not_indexable_reason")
+                and (point.get("kind") in ("full", "root_full") or bool(point.get("base_resolved_realpath")))
+            )
             if kind == "this":
                 classes.append("rz-tl-this")
             elif kind in ("older", "gap"):
@@ -5578,6 +6027,8 @@ class Handler:
                 classes.append("rz-tl-base")
             elif not block.get("complete", True):
                 classes.append("rz-tl-incomplete")
+            elif can_click and point.get("kind") in ("full", "root_full"):
+                classes.append("rz-tl-clickable")
             self._add_css_class(event, *classes)
             top = Gtk.Label()
             top.set_markup("<b>" + esc(block["time_text"]) + "</b>")
@@ -5588,15 +6039,31 @@ class Handler:
                 base = Gtk.Label()
                 base.set_markup("<small><b>" + esc(_("Base")) + "</b></small>")
                 inner.pack_start(base, False, False, 0)
-            point = block.get("point") or {}
             if point.get("path"):
                 tip = point["path"]
                 if point.get("complete") is False and point.get("incomplete_reason"):
                     tip += "\n" + _("Incomplete: {reason}").format(
                         reason=point["incomplete_reason"]
                     )
+                elif can_click and point.get("kind") in ("full", "root_full"):
+                    tip += "\n" + _("Click to use this Full point as the Differential base")
+                elif can_click and point.get("kind") == "diff":
+                    tip += "\n" + _(
+                        "1-hop differential: click to select this snapshot's Full base (choose Full to create a new standalone Full point)"
+                    )
                 event.set_tooltip_text(tip)
             event.add(inner)
+            if can_click and hasattr(event, "connect"):
+                try:
+                    from gi.repository import Gdk
+
+                    if hasattr(event, "add_events"):
+                        event.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+                except Exception:
+                    pass
+                event.connect(
+                    "button-press-event", self._on_backup_timeline_node_clicked, dk, entry, point
+                )
             box.pack_start(event, False, False, 0)
         box.show_all()
 
@@ -5609,7 +6076,14 @@ class Handler:
             choice = (self.bset_choices or {}).get(dk) or {}
             for set_dir, button in card["build_buttons"].items():
                 entry = find_backup_set_entry(entries, set_dir)
-                show = bool(entry and entry.get("missing_images") and not entry.get("drifted"))
+                eff = (
+                    backup_set_entry_for_base(entry, choice.get("base_dir"))
+                    if choice.get("action") == "existing_diff"
+                    and choice.get("set_dir") == set_dir
+                    and choice.get("base_dir")
+                    else entry
+                )
+                show = bool(eff and eff.get("missing_images") and not eff.get("drifted"))
                 button.set_visible(show)
                 button.set_sensitive(show and not building)
             for (action, set_dir), radio in card["radios"].items():
@@ -5620,14 +6094,18 @@ class Handler:
             for set_dir, summary in (card.get("summary_labels") or {}).items():
                 summary.set_visible(set_dir != selected_dir)
             model, title, markup = self._backup_set_card_view(dk)
+            active_entry = find_backup_set_entry(entries, selected_dir) if selected_dir else None
             card["timeline_model"] = model
             card["timeline_title"].set_markup("<small><b>" + esc(title) + "</b></small>")
             card["timeline_title"].set_visible(bool(model))
-            self._render_timeline_blocks(card["timeline_box"], model)
+            self._render_timeline_blocks(card["timeline_box"], model, dk=dk, entry=active_entry)
             card["timeline_box"].set_visible(bool(model))
             card["plan_label"].set_markup(markup)
             if choice.get("action") == "existing_diff":
-                entry = find_backup_set_entry(entries, choice.get("set_dir"))
+                entry = backup_set_entry_for_base(
+                    find_backup_set_entry(entries, choice.get("set_dir")),
+                    choice.get("base_dir"),
+                )
                 if entry and entry.get("missing_images") and not entry.get("drifted"):
                     needs_drives.append((dk, backup_set_index_state(entry)["state"]))
         batch = backup_set_batch_row(needs_drives)
@@ -5759,8 +6237,11 @@ class Handler:
         return self.collect_missing_bhash_work(merged)
 
     def _on_build_set_index_clicked(self, button, dk, set_dir):
-        """Inline per-folder button: index that folder's newest Full point."""
+        """Inline per-folder button: index that folder's active Full point."""
         entry = find_backup_set_entry((self.bset_entries_by_drive or {}).get(dk), set_dir)
+        choice = (getattr(self, "bset_choices", None) or {}).get(dk) or {}
+        if choice.get("action") == "existing_diff" and choice.get("set_dir") == set_dir and choice.get("base_dir"):
+            entry = backup_set_entry_for_base(entry, choice.get("base_dir"))
         self._confirm_and_start_bhash_build(self._backup_set_missing_work([(dk, entry)]))
 
     def _on_build_all_missing_indexes_clicked(self, button):
@@ -5768,14 +6249,11 @@ class Handler:
         targets = []
         for dk, choice in (self.bset_choices or {}).items():
             if (choice or {}).get("action") == "existing_diff":
-                targets.append(
-                    (
-                        dk,
-                        find_backup_set_entry(
-                            (self.bset_entries_by_drive or {}).get(dk), choice.get("set_dir")
-                        ),
-                    )
+                entry = find_backup_set_entry(
+                    (self.bset_entries_by_drive or {}).get(dk), choice.get("set_dir")
                 )
+                entry = backup_set_entry_for_base(entry, choice.get("base_dir"))
+                targets.append((dk, entry))
         self._confirm_and_start_bhash_build(self._backup_set_missing_work(targets))
 
     def _on_build_base_index_clicked(self, button):
@@ -6046,8 +6524,9 @@ class Handler:
         for dk, base_dir, _img in work or []:
             norm = os.path.normpath(base_dir or "")
             for entry in (getattr(self, "bset_entries_by_drive", None) or {}).get(dk) or []:
-                if os.path.normpath(entry.get("latest_full_dir") or "") == norm:
-                    states.append(backup_set_index_state(entry)["state"])
+                eff = backup_set_entry_for_base(entry, base_dir)
+                if os.path.normpath(eff.get("latest_full_dir") or "") == norm:
+                    states.append(backup_set_index_state(eff)["state"])
                     break
         if "partial" in states:
             return "partial"
