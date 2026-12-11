@@ -6309,13 +6309,17 @@ class Handler:
         return False
 
     def _render_timeline_blocks(self, box, model, dk=None, entry=None):
-        """Draw the 2-row Full-anchored branching timeline into `box` (no Diff->Diff arrows)."""
+        """Draw the 2-row Full-anchored branching timeline into `box` (no Diff->Diff arrows).
+
+        Returns True when a second (Differential) row was drawn, so the caller can size
+        the scrolled window from what is really on screen.
+        """
         esc = GObject.markup_escape_text
         for child in list(box.get_children()):
             box.remove(child)
             child.destroy()
         if not model:
-            return
+            return False
         ui_mod = globals().get("ui_visuals")
         busy = bool(getattr(self, "diff_bhash_build_in_progress", False)) or bool(
             getattr(self, "_bset_delete_in_progress", False)
@@ -6386,9 +6390,10 @@ class Handler:
             grp_box.pack_start(card, False, False, 0)
             box.pack_start(grp_box, False, False, 0)
             box.show_all()
-            return
+            return False
 
         has_base_group = any((g.get("full") or {}).get("is_base") for g in groups)
+        drew_diff_row = False
         for gidx, grp in enumerate(groups):
             if gidx:
                 div = Gtk.Label(label="▸")
@@ -6524,6 +6529,7 @@ class Handler:
                     if bus_da is not None:
                         grp_box.pack_start(bus_da, False, False, 0)
                 grp_box.pack_start(diff_row, False, False, 0)
+                drew_diff_row = True
 
             box.pack_start(grp_box, False, False, 0)
 
@@ -6545,6 +6551,7 @@ class Handler:
             box.pack_start(p_box, False, False, 0)
 
         box.show_all()
+        return drew_diff_row
 
     def _update_backup_set_widgets(self):
         esc = GObject.markup_escape_text
@@ -6579,22 +6586,13 @@ class Handler:
             card["timeline_model"] = model
             card["timeline_title"].set_markup("<small><b>" + esc(title) + "</b></small>")
             card["timeline_title"].set_visible(bool(model))
-            self._render_timeline_blocks(card["timeline_box"], model, dk=dk, entry=active_entry)
+            drew_two_rows = self._render_timeline_blocks(card["timeline_box"], model, dk=dk, entry=active_entry)
             card["timeline_box"].set_visible(bool(model))
             if card.get("timeline_scrolled") is not None:
                 tsc = card["timeline_scrolled"]
-                has_two_rows = bool(
-                    model
-                    and any(
-                        (g.get("diffs") or [])
-                        or (
-                            model.get("action") == "existing_diff"
-                            and not model.get("blocked")
-                            and (g.get("full") or {}).get("is_base")
-                        )
-                        for g in (model.get("groups") or [])
-                    )
-                )
+                # Size from what _render_timeline_blocks really drew (a Differential row,
+                # including the pending "This backup" Diff), not from a second copy of its rules.
+                has_two_rows = bool(model) and drew_two_rows is True
                 if hasattr(tsc, "set_min_content_height") and hasattr(tsc, "set_max_content_height"):
                     if has_two_rows:
                         tsc.set_max_content_height(132)

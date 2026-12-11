@@ -20,7 +20,6 @@
 import collections
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import threading
@@ -680,6 +679,104 @@ class FastScanAndTimelineSelectionTest(unittest.TestCase):
             partitions=manifest_parts,
         )
         diff_format.write_diff_manifest(diff_dir, manifest)
+
+    def test_render_timeline_blocks_reports_drawn_diff_row(self):
+        """Step 4 sizes its scrolled window from the rows _render_timeline_blocks really drew."""
+        import handler as handler_mod
+
+        class _AnyWidget:
+            def __init__(self, *a, **k):
+                self._children = []
+
+            def pack_start(self, w, *a):
+                self._children.append(w)
+
+            def get_children(self):
+                return list(self._children)
+
+            def remove(self, w):
+                self._children.remove(w)
+
+            def __getattr__(self, _name):
+                return lambda *a, **k: None
+
+        dummy = mock.MagicMock()
+        dummy.diff_bhash_build_in_progress = False
+        dummy._bset_delete_in_progress = False
+        dummy._add_css_class = lambda w, *cls: None
+        dummy._format_bytes = lambda n: f"{n} B"
+
+        def _full(path, is_base):
+            return {
+                "point": {"path": path, "realpath": path, "kind": "full"},
+                "is_base": is_base,
+                "complete": True,
+                "time_text": "2026-12-01 10:00",
+                "type_text": "Full",
+            }
+
+        def _diff(path):
+            return {
+                "point": {"path": path, "realpath": path, "kind": "diff"},
+                "complete": True,
+                "time_text": "2026-12-02 10:00",
+                "type_text": "Diff",
+            }
+
+        cases = [
+            ("new folder", {"action": "new_full", "groups": []}, False),
+            (
+                "new Full in set, no Diffs",
+                {"action": "existing_full", "groups": [{"label": "F1", "full": _full("/s", False), "diffs": []}]},
+                False,
+            ),
+            (
+                "existing Diffs",
+                {
+                    "action": "existing_full",
+                    "groups": [{"label": "F1", "full": _full("/s", False), "diffs": [_diff("/s/snapshots/d1")]}],
+                },
+                True,
+            ),
+            (
+                "pending Diff on the marked base",
+                {"action": "existing_diff", "groups": [{"label": "F1", "full": _full("/s", True), "diffs": []}]},
+                True,
+            ),
+            # No group is marked as base (the base path matched no point): the pending Diff is
+            # still drawn, under the last Full, so the timeline has two rows.
+            (
+                "pending Diff, no marked base",
+                {
+                    "action": "existing_diff",
+                    "groups": [
+                        {"label": "F1", "full": _full("/s", False), "diffs": []},
+                        {"label": "F2", "full": _full("/s/snapshots/f2", False), "diffs": []},
+                    ],
+                },
+                True,
+            ),
+            (
+                "Differential not possible",
+                {
+                    "action": "existing_diff",
+                    "blocked": True,
+                    "groups": [{"label": "F1", "full": _full("/s", False), "diffs": []}],
+                },
+                False,
+            ),
+        ]
+        with (
+            mock.patch.object(handler_mod.Gtk, "Box", _AnyWidget),
+            mock.patch.object(handler_mod.Gtk, "EventBox", _AnyWidget),
+            mock.patch.object(handler_mod.Gtk, "Label", _AnyWidget),
+            mock.patch.object(handler_mod.Gtk, "Button", _AnyWidget),
+            mock.patch.object(handler_mod, "ui_visuals", None),
+        ):
+            for name, model, want in cases:
+                with self.subTest(name):
+                    got = handler_mod.Handler._render_timeline_blocks(dummy, _AnyWidget(), model)
+                    self.assertIs(got, want)
 
     def test_delete_single_diff_preserves_full_and_siblings(self):
         import tempfile
