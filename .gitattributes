@@ -20,3 +20,5 @@ src/apps/rescuezilla/rescuezilla/usr/share/rescuezilla/button_restore.png -filte
 src/apps/rescuezilla/rescuezilla/usr/share/rescuezilla/button_clone.png -filter -diff -merge
 src/apps/rescuezilla/rescuezilla/usr/share/rescuezilla/button_verify.png -filter -diff -merge
 src/apps/rescuezilla/rescuezilla/usr/share/rescuezilla/button_image_explorer.png -filter -diff -merge
+# README screenshots (real VM / QEMU captures; stored directly in git without LFS)
+docs/images/seekzilla/*.png -filter -diff -merge
