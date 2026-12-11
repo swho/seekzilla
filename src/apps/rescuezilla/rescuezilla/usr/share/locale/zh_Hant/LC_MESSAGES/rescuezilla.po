@@ -1850,11 +1850,11 @@ msgstr ""
 msgid ""
 "{dk}: the backup folder {name} was saved when this drive had a different device name ({old} -> {new}).\n"
 "\n"
-"Saving only the changes requires matching partition names. Choose Full or New backup folder for this drive, or reboot if your drives were detected in a different order."
+"Saving only the changes needs at least one partition that matches the base backup (same partition number and partition ID); none matched. Choose Full or New backup folder for this drive."
 msgstr ""
 "{dk}：備份資料夾 {name} 儲存時，此磁碟機的裝置名稱不同（{old} -> {new}）。\n"
 "\n"
-"只儲存變更部分需要分割區名稱一致。請替此磁碟機選擇「完整」或「新備份資料夾」；如果是磁碟機偵測順序改變，也可以重新開機。"
+"只儲存變更部分，至少要有一個分割區與基準備份對得上（分割區編號與分割區 ID 相同）；目前一個都對不上。請替此磁碟機選擇「完整」或「新備份資料夾」。"
 
 msgid ""
 "{dk}: only the changes cannot be saved into {name}: {reason}.\n"
@@ -2551,3 +2551,18 @@ msgstr "以 {label} 為基準的單層差異（點擊 × 可刪除此時間點�
 
 msgid "A backup point deletion is currently in progress. Please wait for it to finish."
 msgstr "目前正在刪除備份時間點，請稍候完成。"
+
+msgid "{partition}: the drive name changed and this partition could not be confirmed as the same partition of the base backup, so it was saved as a full copy."
+msgstr "{partition}：磁碟機名稱已變更，且無法確認這個分割區就是基準備份裡的同一個分割區，所以完整儲存。"
+
+msgid "full copy: the drive name changed and this partition could not be confirmed as the same one"
+msgstr "完整儲存：磁碟機名稱已變更，無法確認是同一個分割區"
+
+msgid "The drive name changed (base: {old}, now: {new}). Partitions were matched by partition number and partition ID; a partition that does not match is saved as a full copy."
+msgstr "磁碟機名稱已變更（基準：{old}，目前：{new}）。已依分割區編號與分割區 ID 對應；對不上的分割區會完整儲存。"
+
+msgid "Drive renamed: partitions matched"
+msgstr "磁碟機已改名：分割區已對應"
+
+msgid "Saved when this drive was named {old}; it is now {new}. Partitions are matched by partition number and partition ID; a partition that does not match is saved as a full copy."
+msgstr "備份時這顆磁碟機叫 {old}，現在叫 {new}。已依分割區編號與分割區 ID 對應；對不上的分割區會完整儲存。"

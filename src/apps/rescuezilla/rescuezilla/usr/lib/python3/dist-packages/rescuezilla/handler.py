@@ -792,11 +792,23 @@ def build_differential_partition_preview(drive_keys, partitions_to_backup_by_dri
         base_dir = base_dirs.get(dk)
         bhash, images = _scan(base_dir) if base_dir else (set(), {})
         pending = pending_by_drive.get(dk, set())
+        # v2.4.1: base taken under another drive name -> {now: in base}
+        # (same rule as BackupManager; None = same name).
+        rename = (
+            backup_set.map_renamed_partitions(base_dir, dk, parts)
+            if (base_dir and dk not in drifted)
+            else None
+        )
         entries = []
-        selected_shorts = set()
+        # Base partitions that correspond to a selected partition (same name,
+        # or the same partition number on a renamed drive).
+        counterpart_shorts = set()
         for pk, pinfo in parts.items():
             short = _short_partition(pk)
-            selected_shorts.add(short)
+            bshort = backup_set.base_partition_name(rename, short)
+            counterpart_shorts.add(
+                short if rename is None else (rename.get("by_number") or {}).get(short)
+            )
             info = pinfo if isinstance(pinfo, dict) else {}
             fs = str(info.get("filesystem") or "").strip().lower()
             is_extended = "extended" in str(info.get("type") or "")
@@ -804,23 +816,25 @@ def build_differential_partition_preview(drive_keys, partitions_to_backup_by_dri
                 mode, outcome = "full", "full_no_base"
             elif dk in drifted:
                 mode, outcome = "full", "full_drive_renamed"
+            elif bshort is None:
+                mode, outcome = "full", "full_not_paired"
             elif fs in raw_fs:
                 mode, outcome = "full", "full_not_indexable"  # partclone.dd
             elif fs == "swap" or is_extended:
                 mode, outcome = "full", "full_not_indexable"  # not a Partclone filesystem
             elif (
-                short in images
+                bshort in images
                 and fs
-                and images[short][0] != "dd"
-                and _fs_family(fs) != _fs_family(images[short][0])
+                and images[bshort][0] != "dd"
+                and _fs_family(fs) != _fs_family(images[bshort][0])
             ):
                 mode, outcome = "full", "full_fs_changed"
-            elif short in pending and short in images:
+            elif bshort in pending and bshort in images:
                 mode, outcome = "pending_bhash", "full_no_index"
-            elif short in bhash:
+            elif bshort in bhash:
                 mode, outcome = "diff", "changes"
-            elif short in images:
-                base_fs, comp = images[short]
+            elif bshort in images:
+                base_fs, comp = images[bshort]
                 if base_fs == "dd":
                     mode, outcome = "full", "full_not_indexable"  # base used partclone.dd
                 elif comp in indexable_comps:
@@ -839,10 +853,13 @@ def build_differential_partition_preview(drive_keys, partitions_to_backup_by_dri
                     # Stable key (see partition_outcome_text) + its plain wording.
                     "outcome": outcome,
                     "reason": partition_outcome_text(outcome),
-                    "old_filesystem": images[short][0] if short in images else "",
+                    "old_filesystem": images[bshort][0] if bshort in images else "",
+                    # Name of this partition inside the base (differs only
+                    # when the drive was renamed since the base backup).
+                    "base_short_part": bshort,
                 }
             )
-        omitted = sorted((set(bhash) | set(images)) - selected_shorts) if base_dir else []
+        omitted = sorted((set(bhash) | set(images)) - counterpart_shorts) if base_dir else []
         omitted_by_drive[dk] = omitted
         drives.append(
             {
@@ -852,7 +869,8 @@ def build_differential_partition_preview(drive_keys, partitions_to_backup_by_dri
                 "partitions": entries,
                 "omitted_base_parts": omitted,
                 "device_name_drifted": dk in drifted,
-                "base_drive_name": drifted.get(dk),
+                "base_drive_name": drifted.get(dk) or (rename or {}).get("base_disk"),
+                "renamed_pairs": dict((rename or {}).get("map") or {}),
             }
         )
 
@@ -875,6 +893,13 @@ def build_differential_partition_preview(drive_keys, partitions_to_backup_by_dri
                 + _(
                     "The drive name changed (base: {old}, now: {new}): every partition is saved as a full copy."
                 ).format(old=drifted.get(dk) or "?", new=_short_drive(dk))
+            )
+        elif rename is not None:
+            lines.append(
+                "  "
+                + _(
+                    "The drive name changed (base: {old}, now: {new}). Partitions were matched by partition number and partition ID; a partition that does not match is saved as a full copy."
+                ).format(old=rename.get("base_disk") or "?", new=_short_drive(dk))
             )
         for text in partition_plan_lines(
             [dict(e, details=e["filesystem"]) for e in entries]
@@ -935,6 +960,9 @@ def partition_outcome_text(outcome):
         "full_new_point": _("full copy (new Full point)"),
         "full_fs_changed": _("full copy: the file system changed since the base backup"),
         "full_drive_renamed": _("full copy: the drive name changed since the base backup"),
+        "full_not_paired": _(
+            "full copy: the drive name changed and this partition could not be confirmed as the same one"
+        ),
         "full_no_base": _("full copy: no base backup for this drive"),
     }
     return texts.get(outcome, _("full copy"))
@@ -1159,6 +1187,19 @@ def backup_set_status_tags(entry, is_latest=False):
                 ),
                 "warn",
                 index_tip,
+            )
+        )
+    if entry.get("renamed") and state != "drifted":
+        tags.append(
+            (
+                _("Drive renamed: partitions matched"),
+                "info",
+                _(
+                    "Saved when this drive was named {old}; it is now {new}. Partitions are matched by partition number and partition ID; a partition that does not match is saved as a full copy."
+                ).format(
+                    old=entry.get("base_drive_name") or "?",
+                    new=re.sub(r"^/dev/", "", str(entry.get("drive_key") or "?")),
+                ),
             )
         )
     incomplete = int(entry.get("incomplete_count") or 0)
@@ -1700,9 +1741,9 @@ def validate_backup_set_choices(drive_keys, choices, entries_by_drive, destinati
         if entry.get("drifted"):
             return _(
                 "{dk}: the backup folder {name} was saved when this drive had a different "
-                "device name ({old} -> {new}).\n\nSaving only the changes requires matching "
-                "partition names. Choose Full or New backup folder for this drive, or "
-                "reboot if your drives were detected in a different order."
+                "device name ({old} -> {new}).\n\nSaving only the changes needs at least one "
+                "partition that matches the base backup (same partition number and partition "
+                "ID); none matched. Choose Full or New backup folder for this drive."
             ).format(
                 dk=dk,
                 name=entry.get("set_name"),

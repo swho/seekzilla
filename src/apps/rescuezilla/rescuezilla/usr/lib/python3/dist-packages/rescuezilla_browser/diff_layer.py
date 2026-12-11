@@ -779,6 +779,8 @@ def validate_partition_entry(short_part: object, entry: object) -> dict[str, Any
     out.setdefault("base_seekidx", f"Info-seekidx-{part}.rzidx")
     validate_safe_basename(out["base_bhash"], "base_bhash")
     validate_safe_basename(out["base_seekidx"], "base_seekidx")
+    if out.get("base_part") is not None:
+        validate_safe_identifier(out["base_part"], "基準磁區名稱")
     prefix = out.get("base_image_prefix")
     if prefix is not None:
         validate_safe_basename(prefix, "base_image_prefix")

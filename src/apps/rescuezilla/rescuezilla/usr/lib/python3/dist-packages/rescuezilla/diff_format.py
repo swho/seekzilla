@@ -154,6 +154,8 @@ def validate_partition_entry(short_part, entry) -> dict:
     out.setdefault("base_seekidx", f"Info-seekidx-{short_part}.rzidx")
     validate_safe_basename(out["base_bhash"], "base_bhash")
     validate_safe_basename(out["base_seekidx"], "base_seekidx")
+    if out.get("base_part") is not None:
+        validate_safe_identifier(out["base_part"], "base partition name")
     prefix = out.get("base_image_prefix")
     if prefix is not None:
         validate_safe_basename(prefix, "base_image_prefix")
@@ -574,8 +576,16 @@ def make_partition_entry(
     compression: str,
     base_bhash_sha256: bytes,
     base_image_prefix: Optional[str] = None,
+    base_part: Optional[str] = None,
 ) -> dict:
-    """Manifest entry for one differential partition (file names relative to dirs)."""
+    """Manifest entry for one differential partition (file names relative to dirs).
+
+    `base_part`: the partition's name in the base when it differs (the drive
+    was renamed, e.g. nvme0n1 <-> nvme1n1); base file names follow it and it
+    is recorded as `base_part`. Readers only use the file-name fields.
+    """
+    base_name = base_part or short_part
+    validate_safe_identifier(base_name, "partition name")
     comp_suffix = _bh.FORMAT_TO_COMPRESSION_SUFFIX[compression]
     entry = {
         "fs": fs,
@@ -583,10 +593,12 @@ def make_partition_entry(
         "meta": get_diff_meta_filename(short_part, fs),
         "data_prefix": get_diff_data_prefix(short_part, fs, comp_suffix),
         "seekidx": get_diff_seekidx_filename(short_part),
-        "base_bhash": _bh.bhash_index_filename(short_part),
+        "base_bhash": _bh.bhash_index_filename(base_name),
         "base_bhash_sha256": bytes(base_bhash_sha256).hex(),
-        "base_seekidx": f"Info-seekidx-{short_part}.rzidx",
+        "base_seekidx": f"Info-seekidx-{base_name}.rzidx",
     }
+    if base_name != short_part:
+        entry["base_part"] = base_name
     if base_image_prefix:
         entry["base_image_prefix"] = base_image_prefix
     return entry

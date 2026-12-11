@@ -458,6 +458,7 @@ RZDIFF_REASON_MISSING_BASE_IMAGE = "missing_base_image"
 RZDIFF_REASON_UNREADABLE_BASE_IMAGE = "unreadable_base_image"
 RZDIFF_REASON_UNSAFE_NAME = "unsafe_partition_name"
 RZDIFF_REASON_CLONING = "cloning"
+RZDIFF_REASON_NOT_PAIRED = "renamed_partition_not_paired"
 
 
 def diff_full_reason_text(reason, partition, detail=""):
@@ -497,6 +498,9 @@ def diff_full_reason_text(reason, partition, detail=""):
         ),
         RZDIFF_REASON_CLONING: _(
             "{partition}: cloning cannot save only the changes, so it was copied in full."
+        ),
+        RZDIFF_REASON_NOT_PAIRED: _(
+            "{partition}: the drive name changed and this partition could not be confirmed as the same partition of the base backup, so it was saved as a full copy."
         ),
     }
     template = texts.get(reason)
@@ -595,8 +599,13 @@ def check_diff_eligibility(
     compression_format,
     is_cloning=False,
     uses_partclone_fs=True,
+    base_short_device_node=None,
 ):
     """Decide whether a partition can be saved as a differential image.
+
+    `base_short_device_node`: the partition's name inside the base when the
+    drive was renamed since the base was taken (e.g. base `nvme1n1p3`, now
+    `nvme0n1p3`); None = same name.
 
     Returns a dict with `eligible` (bool), `reason` (manifest reason when not
     eligible), `detail` (human readable) and, when eligible, the base
@@ -634,13 +643,15 @@ def check_diff_eligibility(
             RZDIFF_REASON_UNREADABLE_BASE_IMAGE,
             _("diff modules unavailable: {error}").format(error=str(exc)),
         )
+    base_short = base_short_device_node or short_device_node
     try:
         _df.validate_safe_identifier(short_device_node, "partition name")
+        _df.validate_safe_identifier(base_short, "partition name")
         _df.validate_safe_identifier(filesystem, "filesystem name")
     except _df.DiffFormatError as exc:
         return _no(RZDIFF_REASON_UNSAFE_NAME, str(exc))
 
-    base_bhash_path = os.path.join(base_dir, _bh.bhash_index_filename(short_device_node))
+    base_bhash_path = os.path.join(base_dir, _bh.bhash_index_filename(base_short))
     if not os.path.isfile(base_bhash_path):
         return _no(
             RZDIFF_REASON_MISSING_BHASH,
@@ -655,7 +666,7 @@ def check_diff_eligibility(
         )
 
     try:
-        split_paths, split_fmt = _ds.find_partition_splits(base_dir, short_device_node)
+        split_paths, split_fmt = _ds.find_partition_splits(base_dir, base_short)
     except Exception as exc:
         return _no(
             RZDIFF_REASON_MISSING_BASE_IMAGE,
@@ -677,6 +688,7 @@ def check_diff_eligibility(
             "reason": None,
             "detail": "",
             "base_dir": base_dir,
+            "base_short": base_short,
             "base_bhash_path": base_bhash_path,
             "base_bhash_sha256": base_bhash.file_sha256,
             "base_split_paths": split_paths,
@@ -3056,10 +3068,42 @@ class BackupManager:
                 self.diff_base_dir = None
         self.rzdiff_partitions = collections.OrderedDict()
         self.rzdiff_full_partitions = collections.OrderedDict()
+        # v2.4.1: {short now: short in base} when the drive was renamed since
+        # the base (e.g. nvme0n1 <-> nvme1n1); None = same name. Same rule as
+        # the Step 4/5 preview (backup_set.map_renamed_partitions).
+        self.diff_base_part_map = None
+        if self.diff_base_dir:
+            self.diff_base_part_map = self._compute_diff_base_part_map()
         # The caller must FAIL the backup when this is set: the user asked
         # for a differential backup, never silently save a full one instead.
         self.rzdiff_refusal_message = refusal
         return refusal
+
+    def _compute_diff_base_part_map(self):
+        import backup_set as _bset
+
+        drive_key = getattr(self, "selected_drive_key", None)
+        drive_state = getattr(self, "drive_state", None) or {}
+        live_parts = (
+            (drive_state.get(drive_key) or {}).get("partitions")
+            if isinstance(drive_state, dict)
+            else None
+        ) or {}
+        try:
+            rename = _bset.map_renamed_partitions(self.diff_base_dir, drive_key, live_parts)
+        except Exception as exc:  # never guess a pairing
+            print("Unable to pair partitions with the base: " + str(exc))
+            return {"base_disk": None, "map": {}, "unmatched": {}}
+        if rename is not None:
+            print(
+                "Differential base was taken as "
+                + str(rename.get("base_disk"))
+                + "; partition pairing: "
+                + json.dumps(dict(rename.get("map") or {}), sort_keys=True)
+                + " not paired: "
+                + json.dumps(dict(rename.get("unmatched") or {}), sort_keys=True)
+            )
+        return rename
 
     def _add_summary(self, text: str):
         with self.summary_message_lock:
@@ -3143,14 +3187,26 @@ class BackupManager:
         Nothing is ever written inside the base directory.
         """
         base_dir = self.diff_base_dir
-        elig = check_diff_eligibility(
-            base_dir,
-            short_device_node,
-            filesystem,
-            compression_format,
-            is_cloning=self.is_cloning,
-            uses_partclone_fs=uses_partclone_fs,
-        )
+        rename = getattr(self, "diff_base_part_map", None)
+        base_short = None
+        if rename is not None:
+            base_short = (rename.get("map") or {}).get(short_device_node)
+        if rename is not None and base_short is None:
+            elig = {
+                "eligible": False,
+                "reason": RZDIFF_REASON_NOT_PAIRED,
+                "detail": str((rename.get("unmatched") or {}).get(short_device_node, "")),
+            }
+        else:
+            elig = check_diff_eligibility(
+                base_dir,
+                short_device_node,
+                filesystem,
+                compression_format,
+                is_cloning=self.is_cloning,
+                uses_partclone_fs=uses_partclone_fs,
+                base_short_device_node=base_short,
+            )
         if not elig["eligible"]:
             notice = _(
                 "Differential backup not possible for {partition} ({reason}: {detail}); "
@@ -3330,6 +3386,7 @@ class BackupManager:
                 compression=compression_format,
                 base_bhash_sha256=elig["base_bhash_sha256"],
                 base_image_prefix=elig["base_image_prefix"],
+                base_part=elig.get("base_short"),
             )
             entry["mode"] = "diff"
             entry["base_header_sha256"] = elig["base_header_sha256_hex"]

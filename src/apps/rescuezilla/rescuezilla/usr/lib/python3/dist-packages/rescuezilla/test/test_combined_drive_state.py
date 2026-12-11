@@ -817,6 +817,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "start": 1048576,
                                                 "type": "part",
                                                 "uuid": "6FFE-1080",
+                                                "partuuid": "c0870fb5-d41b-478b-9867-ace6d9cddc12",
                                             },
                                         ),
                                         (
@@ -829,6 +830,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "start": 537919488,
                                                 "type": "part",
                                                 "uuid": "ed1a4c78-bd0c-4bad-a8ed-34b34f291ca3",
+                                                "partuuid": "0f233523-d9d7-4b05-83b5-124cdb0ab5d4",
                                             },
                                         ),
                                         (
@@ -841,6 +843,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "start": 1049624576,
                                                 "type": "part",
                                                 "uuid": "be3d1af8-6624-4e0a-945e-587b0d88241e",
+                                                "partuuid": "234da887-b633-480a-b7d4-8fb8e9812b0e",
                                             },
                                         ),
                                     ]
@@ -876,6 +879,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "start": 1048576,
                                                 "type": "primary",
                                                 "uuid": "75a460dc-7968-4391-ad99-2c9112e8d301",
+                                                "partuuid": "52c7e4ee-01",
                                             },
                                         ),
                                         (
@@ -888,6 +892,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "start": 1074790400,
                                                 "type": "primary",
                                                 "uuid": "N1kMfD-1i8G-M0hV-olxp-5EEW-4vX9-wqUMGx",
+                                                "partuuid": "52c7e4ee-02",
                                             },
                                         ),
                                     ]
@@ -923,6 +928,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "start": 1048576,
                                                 "type": "part",
                                                 "uuid": "020A-12E6",
+                                                "partuuid": "33693f0a-a0cd-445a-b177-78d40714defd",
                                             },
                                         ),
                                         (
@@ -934,6 +940,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "size": 16777216,
                                                 "start": 105906176,
                                                 "type": "part",
+                                                "partuuid": "a8ec603c-50e5-4c53-8cd9-042b2612043a",
                                             },
                                         ),
                                         (
@@ -946,6 +953,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "start": 122683392,
                                                 "type": "part",
                                                 "uuid": "BABE0AE1BE0A9653",
+                                                "partuuid": "70571ec1-b70d-4288-8a15-9cd2bc88c9b6",
                                             },
                                         ),
                                         (
@@ -958,6 +966,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "start": 53162803200,
                                                 "type": "part",
                                                 "uuid": "AE9C597D9C59414F",
+                                                "partuuid": "d2b713e3-de15-46d3-bf44-f5e250c92c1a",
                                             },
                                         ),
                                     ]
@@ -994,6 +1003,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "start": 1048576,
                                                 "type": "primary",
                                                 "uuid": "FE6EE7E36EE79327",
+                                                "partuuid": "d9bc7d71-01",
                                             },
                                         ),
                                         (
@@ -1006,6 +1016,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "start": 608174080,
                                                 "type": "primary",
                                                 "uuid": "1496E88F96E87322",
+                                                "partuuid": "d9bc7d71-02",
                                             },
                                         ),
                                     ]
@@ -1043,6 +1054,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                     "os_label": "Windows1",
                                                     "os_type": "chain",
                                                 },
+                                                "partuuid": "d9bc7d71-01",
                                                 "size": 607125504,
                                                 "start": 1048576,
                                                 "type": "primary",
@@ -1059,6 +1071,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "start": 608174080,
                                                 "type": "primary",
                                                 "uuid": "1496E88F96E87322",
+                                                "partuuid": "d9bc7d71-02",
                                             },
                                         ),
                                         (
@@ -1071,6 +1084,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "start": 1098608803840,
                                                 "type": "primary",
                                                 "uuid": "1DD7-0310",
+                                                "partuuid": "d9bc7d71-03",
                                             },
                                         ),
                                         (
@@ -1098,6 +1112,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                     "os_label": "Ubuntu",
                                                     "os_type": "linux",
                                                 },
+                                                "partuuid": "d9bc7d71-05",
                                                 "size": 1099874435072,
                                                 "start": 1099146723328,
                                                 "type": "logical",
@@ -1137,6 +1152,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "start": 1048576,
                                                 "type": "primary",
                                                 "uuid": "c5774f90-0818-4671-8103-c9b0ae6a4b9d",
+                                                "partuuid": "44f3879f-01",
                                             },
                                         ),
                                         (
@@ -1150,6 +1166,7 @@ Number  Start        End             Size            Type     File system  Flags
                                                 "start": 1074790400,
                                                 "type": "primary",
                                                 "uuid": "f139f46d-5f03-49bb-aa5c-397e702dce37",
+                                                "partuuid": "44f3879f-02",
                                             },
                                         ),
                                     ]

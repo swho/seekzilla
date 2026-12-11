@@ -727,6 +727,9 @@ def _build_diff_partition(
     base_seekidx: Optional[Path] = None
     base_gzidx: Optional[Path] = None
     base_bhash: Optional[Path] = None
+    # Name of this partition inside the base (differs when the drive was
+    # renamed between the Full and the Differential backup, v2.4.1).
+    base_part_name = p_name
 
     if ctx.manifest is None:
         reason = f"差異備份清單無效：{ctx.manifest_error or '無法讀取'}"
@@ -734,6 +737,8 @@ def _build_diff_partition(
         entry = ctx.manifest["partitions"].get(p_name)
         if entry is None:
             reason = f"差異資料檔未列於 {DIFF_MANIFEST_FILENAME}"
+        else:
+            base_part_name = str(entry.get("base_part") or p_name)
 
     if entry is not None:
         try:
@@ -781,7 +786,7 @@ def _build_diff_partition(
                         safe_join(base_dir, entry["base_seekidx"], "base_seekidx"), base_comp, base_bytes
                     )
                     if base_comp == "gz" and base_seekidx is None:
-                        gz_cand = safe_join(base_dir, f"Info-gzidx-{p_name}.gztool.idx", "base_gzidx")
+                        gz_cand = safe_join(base_dir, f"Info-gzidx-{base_part_name}.gztool.idx", "base_gzidx")
                         if gz_cand.is_file() and gz_cand.stat().st_size > 0:
                             base_gzidx = gz_cand
                     if not reason and not (
@@ -838,7 +843,7 @@ def _build_diff_partition(
         is_diff=True,
         diff_meta_path=meta_path,
         diff_base_dir=base_dir,
-        diff_base_part=p_name if base_splits else None,
+        diff_base_part=base_part_name if base_splits else None,
         diff_base_split_paths=base_splits,
         diff_base_compression=base_comp,
         diff_base_seekidx_path=base_seekidx,

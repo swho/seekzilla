@@ -260,6 +260,144 @@ def live_drive_uuids(dinfo) -> set:
     return out
 
 
+
+# ----------------------------------------------------------------------
+# v2.4.1: differential backup when the kernel renamed the drive
+# (e.g. nvme0n1 <-> nvme1n1 swap between boots). Partitions are paired by
+# partition number AND partition ID (PARTUUID) AND file-system UUID; any
+# partition that cannot be confirmed is saved as a full copy.
+# ----------------------------------------------------------------------
+_BLKID_KV_RE = re.compile(r'(?:^|\s)([A-Z_]+)="([^"]*)"')
+
+RENAME_MATCH_NOT_A_PARTITION = "not_a_partition"
+RENAME_MATCH_NOT_IN_BASE = "not_in_base"
+RENAME_MATCH_NO_PARTITION_ID = "no_partition_id"
+RENAME_MATCH_PARTITION_ID_DIFFERS = "partition_id_differs"
+RENAME_MATCH_FS_ID_DIFFERS = "filesystem_id_differs"
+RENAME_MATCH_BASE_DISK_UNKNOWN = "base_disk_unknown"
+
+
+def base_dir_disk_names(base_dir) -> list:
+    """Short disk names a Full point was taken from (its `disk` file); [] if unknown."""
+    try:
+        with open(os.path.join(base_dir, "disk"), "r", encoding="utf-8", errors="replace") as fh:
+            names = fh.read().split()
+    except (OSError, TypeError):
+        return []
+    return [short_drive_name(n) for n in names]
+
+
+def read_base_partition_ids(base_dir) -> dict:
+    """{short_partition: {"uuid": str, "partuuid": str}} from a Full point's `blkid.list`.
+
+    Values are lower-case; a missing key is "". Read-only.
+    """
+    out = {}
+    try:
+        with open(os.path.join(base_dir, "blkid.list"), "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except (OSError, TypeError):
+        return out
+    for raw in lines:
+        m = _BLKID_LINE_RE.match(raw.strip())
+        if not m:
+            continue
+        kv = {k: v for k, v in _BLKID_KV_RE.findall(" " + m.group(2))}
+        out[short_partition_name(m.group(1))] = {
+            "uuid": kv.get("UUID", "").strip().lower(),
+            "partuuid": kv.get("PARTUUID", "").strip().lower(),
+        }
+    return out
+
+
+def _partition_number(part_short, disk_short):
+    if not is_partition_of_disk(part_short, disk_short):
+        return None
+    m = re.search(r"(\d+)$", part_short)
+    return int(m.group(1)) if m else None
+
+
+def _partition_short_for(disk_short, number):
+    sep = "p" if str(disk_short)[-1:].isdigit() else ""
+    return str(disk_short) + sep + str(int(number))
+
+
+def map_renamed_partitions(base_dir, live_disk, live_partitions):
+    """Pair this drive's partitions with the partitions of a base Full point.
+
+    `live_disk`: drive key now (e.g. "/dev/nvme0n1"); anything that is not
+    a `/dev/` path keeps the by-name behaviour (returns None).
+    `live_partitions`: {partition_key: partition_info} of the live drive
+    (partition_info from drive_state: "uuid", "partuuid").
+
+    Returns None when the base was taken under the same drive name, or when
+    the base does not say which single disk it holds (partition-only images,
+    multi-disk images that include this name): partition names are then used
+    as they are, exactly as before v2.4.1. Otherwise returns
+    {"base_disk": str|None, "map": {live_short: base_short},
+     "unmatched": {live_short: RENAME_MATCH_*}}.
+
+    A partition is mapped only when ALL of these hold:
+      * the same partition number exists in the base,
+      * both sides have a partition ID (PARTUUID) and the IDs are equal,
+      * the file-system UUIDs are equal (or neither side has one).
+    """
+    if not str(live_disk or "").startswith("/dev/"):
+        # Not a kernel block device (image file, test fixture): by name only.
+        return None
+    live_short = short_drive_name(live_disk)
+    names = base_dir_disk_names(base_dir) if base_dir else []
+    if not names or live_short in names:
+        return None
+    base_disk = names[0] if len(names) == 1 else None
+    result = {
+        "base_disk": base_disk,
+        "map": collections.OrderedDict(),
+        "unmatched": collections.OrderedDict(),
+        # {short now: same-number partition name in the base} (paired or not)
+        "by_number": collections.OrderedDict(),
+    }
+    shorts = []
+    for pk, pinfo in (live_partitions or {}).items():
+        shorts.append((short_partition_name(pk), pinfo if isinstance(pinfo, dict) else {}))
+    if base_disk is None:
+        # A multi-disk image that does not contain this drive name: which of
+        # its disks is this one cannot be told from partition IDs alone here.
+        for short, _info in shorts:
+            result["unmatched"][short] = RENAME_MATCH_BASE_DISK_UNKNOWN
+        return result
+    base_ids = read_base_partition_ids(base_dir)
+    for short, info in shorts:
+        number = _partition_number(short, live_short)
+        if number is None:
+            result["unmatched"][short] = RENAME_MATCH_NOT_A_PARTITION
+            continue
+        base_short = _partition_short_for(base_disk, number)
+        result["by_number"][short] = base_short
+        ids = base_ids.get(base_short)
+        if ids is None:
+            result["unmatched"][short] = RENAME_MATCH_NOT_IN_BASE
+            continue
+        live_partuuid = str(info.get("partuuid") or "").strip().lower()
+        live_uuid = str(info.get("uuid") or "").strip().lower()
+        if not ids["partuuid"] or not live_partuuid:
+            result["unmatched"][short] = RENAME_MATCH_NO_PARTITION_ID
+        elif ids["partuuid"] != live_partuuid:
+            result["unmatched"][short] = RENAME_MATCH_PARTITION_ID_DIFFERS
+        elif (ids["uuid"] or live_uuid) and ids["uuid"] != live_uuid:
+            result["unmatched"][short] = RENAME_MATCH_FS_ID_DIFFERS
+        else:
+            result["map"][short] = base_short
+    return result
+
+
+def base_partition_name(rename, live_short):
+    """Base partition name for `live_short` (None = cannot be paired)."""
+    if rename is None:
+        return live_short
+    return (rename.get("map") or {}).get(live_short)
+
+
 def _drive_capacity(info):
     try:
         return float(int(str(info.get("capacity")).strip()))
@@ -930,6 +1068,14 @@ def discover_per_drive_backup_sets(
             parts = (all_drives.get(dk) or {}).get("partitions") or {}
             part_shorts[dk] = {short_partition_name(pk) for pk in parts.keys()}
     live_uuids = {dk: live_drive_uuids(all_drives.get(dk)) for dk in keys}
+    live_parts = {}
+    for dk in keys:
+        drive_parts = (all_drives.get(dk) or {}).get("partitions") or {}
+        live_parts[dk] = collections.OrderedDict(
+            (pk, pinfo)
+            for pk, pinfo in drive_parts.items()
+            if short_partition_name(pk) in part_shorts[dk]
+        )
 
     result_drives = collections.OrderedDict()
     for dk in keys:
@@ -1122,21 +1268,48 @@ def discover_per_drive_backup_sets(
             matched_set_dirs.add(bset["set_dir"])
             entry = dict(bset)
             entry["drive_key"] = dk
-            entry["drifted"] = drifted
+            entry["drifted"] = drifted  # recomputed below once partitions are paired
             entry["base_drive_name"] = _base_drive_name(bset)
             entry["uuid_match"] = _uuid_status(bset, dk)
+            # v2.4.1: the newest Full point may have been taken under another
+            # drive name (kernel renamed the drive): pair partitions by number
+            # + partition ID + file-system UUID (None = same name, no pairing).
+            rename = (
+                map_renamed_partitions(bset["latest_full_dir"], dk, live_parts[dk])
+                if bset["latest_full_dir"]
+                else None
+            )
+            entry["rename_match"] = rename
+            bhash_set = set(bset["bhash_parts"])
+            known_set = set(bset["known_parts"])
             entry["matched_partitions"] = sorted(
-                part_shorts[dk] & set(bset["bhash_parts"])
+                p for p in part_shorts[dk] if base_partition_name(rename, p) in bhash_set
             )
             entry["overlap_parts"] = sorted(
-                part_shorts[dk] & set(bset["known_parts"])
+                p for p in part_shorts[dk] if base_partition_name(rename, p) in known_set
             )
             entry["overlap_count"] = len(entry["overlap_parts"])
             entry["selected_part_count"] = len(part_shorts[dk])
             entry["multi_disk"] = len(bset["disks"] or ()) > 1
             # Why "Differential" cannot be used for this drive ("" = possible,
             # possibly after building the missing .rzbhash index files).
-            if drifted:
+            # `drifted` now means: the drive name changed AND no partition of
+            # the newest Full point could be confirmed (Full only). A renamed
+            # drive whose partitions pair up is a normal differential target
+            # (`renamed` is only shown as information).
+            if rename is not None:
+                blocked_by_rename = not rename["map"]
+            else:
+                # Same name as the newest Full point, or a base that does not
+                # say which disk it holds (old by-name behaviour).
+                blocked_by_rename = drifted and short not in base_dir_disk_names(
+                    bset["latest_full_dir"] or ""
+                )
+            entry["drifted"] = blocked_by_rename
+            entry["renamed"] = bool(drifted or rename is not None)
+            if rename is not None and rename.get("base_disk"):
+                entry["base_drive_name"] = rename["base_disk"]
+            if blocked_by_rename:
                 entry["diff_blocker"] = _("device name changed")
             elif not bset["has_complete_full"]:
                 entry["diff_blocker"] = bset["not_ready_reason"]
@@ -1148,7 +1321,9 @@ def discover_per_drive_backup_sets(
             entry["preview_candidate"] = {
                 "base_dirs_by_drive": {dk: bset["latest_full_dir"]},
                 "missing_drives": [],
-                "drifted_drives": ({dk: entry["base_drive_name"]} if drifted else {}),
+                "drifted_drives": (
+                    {dk: entry["base_drive_name"]} if blocked_by_rename else {}
+                ),
                 "base_parts_by_drive": {dk: list(bset["known_parts"])},
                 "missing_bhash_by_drive": (
                     {dk: [(bset["latest_full_dir"], list(bset["missing_images"]))]}

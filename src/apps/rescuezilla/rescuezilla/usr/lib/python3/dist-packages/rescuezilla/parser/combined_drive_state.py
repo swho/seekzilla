@@ -1,6 +1,8 @@
 # ----------------------------------------------------------------------
 #   Copyright (C) 2003-2025 Steven Shiau <steven _at_ clonezilla org>
 #   Copyright (C) 2019-2025 Rescuezilla.com <rescuezilla@gmail.com>
+#   Modified 2026-12-11 (Community Fork): SeekZilla v2.4.1 records each
+#   partition's PARTUUID (partition ID). GPL-3.0-or-later.
 # ----------------------------------------------------------------------
 #   This program is free software: you can redistribute it and/or modify
 #   it under the terms of the GNU General Public License as published by
@@ -161,6 +163,12 @@ class CombinedDriveState:
                         if "UUID" in blkid_dict[partition_longdevname].keys():
                             partition_state["uuid"] = blkid_dict[partition_longdevname][
                                 "UUID"
+                            ]
+                        # SeekZilla v2.4.1: partition ID, used to pair partitions with a
+                        # differential base taken under another drive name.
+                        if "PARTUUID" in blkid_dict[partition_longdevname].keys():
+                            partition_state["partuuid"] = blkid_dict[partition_longdevname][
+                                "PARTUUID"
                             ]
                         if "LABEL" in blkid_dict[partition_longdevname].keys():
                             partition_state["label"] = blkid_dict[
