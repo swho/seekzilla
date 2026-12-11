@@ -1624,9 +1624,9 @@ SEEKZILLA_STEP4_CSS = """
 .rz-tag-warn { background-color: #fef3c7; color: #78350f; }
 .rz-tag-bad { background-color: #fee2e2; color: #7f1d1d; }
 .rz-tl-group { border: 1px solid #cbd5e1; border-radius: 6px;
-               background-color: #f8fafc; padding: 4px 6px; }
+               background-color: #f8fafc; padding: 3px 5px; }
 .rz-tl-group-this { border: 1.5px dashed #c2410c; border-radius: 6px;
-                    background-color: #fff7ed; padding: 4px 6px; }
+                    background-color: #fff7ed; padding: 3px 5px; }
 .rz-tl-block { border: 1px solid #94a3b8; border-radius: 4px;
                background-color: #ffffff; color: #0f172a; }
 .rz-tl-rp-node { border: 1px solid #cbd5e1; border-radius: 5px;
@@ -4847,7 +4847,7 @@ class Handler:
             key = point.get("key")
             event = Gtk.EventBox()
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-            inner.set_border_width(4)
+            inner.set_border_width(2)
             selectable = recovery_point_is_selectable(point)
             self._add_css_class(event, "rz-tl-rp-node")
             if not recovery_point_is_complete(point):
@@ -4971,7 +4971,7 @@ class Handler:
         sel_point = find_recovery_point(panel.get("points"), sel_key)
         base_real = None
         if sel_point and sel_point.get("kind") == "diff":
-            bdir = sel_point.get("base_resolved_realpath")
+            bdir = sel_point.get("base_realpath") or sel_point.get("base_resolved_realpath")
             if bdir:
                 base_real = os.path.normpath(bdir)
         for key, item in nodes.items():
@@ -5393,11 +5393,18 @@ class Handler:
 
     def _compact_backup_step4_labels(self):
         """Reduce the 20 px vertical padding and 15 px margins on Step 4 (fits 1280x720)."""
-        label = self._get_builder_object("backup_step4_text")
-        if label is not None and hasattr(label, "set_padding"):
+        for lid in ("backup_step4_text", "backup_step4_text1"):
+            label = self._get_builder_object(lid)
+            if label is not None and hasattr(label, "set_padding"):
+                try:
+                    xpad, _ypad = label.get_padding()
+                    label.set_padding(xpad, 2)
+                except Exception:
+                    traceback.print_exc()
+        cbox = self._get_builder_object("backup_step4_contentvbox")
+        if cbox is not None and hasattr(cbox, "set_spacing"):
             try:
-                xpad, _ypad = label.get_padding()
-                label.set_padding(xpad, 2)
+                cbox.set_spacing(2)
             except Exception:
                 traceback.print_exc()
         for name in (
@@ -5938,7 +5945,7 @@ class Handler:
         timeline_title = Gtk.Label()
         timeline_title.set_xalign(0.0)
         timeline_title.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        timeline_title.set_margin_top(6)
+        timeline_title.set_margin_top(2)
         vbox.pack_start(timeline_title, False, False, 0)
         timeline_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         timeline_box.set_margin_start(6)
@@ -5948,9 +5955,9 @@ class Handler:
             timeline_scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
             timeline_scrolled.set_shadow_type(Gtk.ShadowType.NONE)
             if hasattr(timeline_scrolled, "set_min_content_height"):
-                timeline_scrolled.set_min_content_height(64)
+                timeline_scrolled.set_min_content_height(108)
             if hasattr(timeline_scrolled, "set_max_content_height"):
-                timeline_scrolled.set_max_content_height(155)
+                timeline_scrolled.set_max_content_height(132)
             if hasattr(timeline_scrolled, "set_propagate_natural_height"):
                 timeline_scrolled.set_propagate_natural_height(True)
             timeline_scrolled.add(timeline_box)
@@ -6335,7 +6342,7 @@ class Handler:
             if hasattr(ev, "set_visible_window"):
                 ev.set_visible_window(False)
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-            inner.set_border_width(4)
+            inner.set_border_width(2)
             top = Gtk.Label()
             top.set_markup("<small><b>" + esc(top_txt) + "</b></small>")
             inner.pack_start(top, False, False, 0)
@@ -6427,9 +6434,13 @@ class Handler:
                     f_tip += "\n" + _("Click to use this Full point as the Differential base")
                 full_widget = _make_card_box(
                     classes,
-                    "● " + g_label + " · " + f_item["time_text"],
+                    "● "
+                    + g_label
+                    + " · "
+                    + f_item["time_text"]
+                    + (" [" + _("Base") + "]" if is_active_base else ""),
                     " · ".join(p for p in sub_parts if p),
-                    badge_txt=_("Base") if is_active_base else None,
+                    badge_txt=None,
                     point=fpt,
                     click_cb=self._on_backup_timeline_node_clicked if can_click_full else None,
                     del_point=fpt,
@@ -6571,7 +6582,27 @@ class Handler:
             self._render_timeline_blocks(card["timeline_box"], model, dk=dk, entry=active_entry)
             card["timeline_box"].set_visible(bool(model))
             if card.get("timeline_scrolled") is not None:
-                card["timeline_scrolled"].set_visible(bool(model))
+                tsc = card["timeline_scrolled"]
+                has_two_rows = bool(
+                    model
+                    and any(
+                        (g.get("diffs") or [])
+                        or (
+                            model.get("action") == "existing_diff"
+                            and not model.get("blocked")
+                            and (g.get("full") or {}).get("is_base")
+                        )
+                        for g in (model.get("groups") or [])
+                    )
+                )
+                if hasattr(tsc, "set_min_content_height") and hasattr(tsc, "set_max_content_height"):
+                    if has_two_rows:
+                        tsc.set_max_content_height(132)
+                        tsc.set_min_content_height(108)
+                    else:
+                        tsc.set_min_content_height(54)
+                        tsc.set_max_content_height(74)
+                tsc.set_visible(bool(model))
             card["plan_label"].set_markup(markup)
             if choice.get("action") == "existing_diff":
                 entry = backup_set_entry_for_base(

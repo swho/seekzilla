@@ -492,7 +492,7 @@ class FastScanAndTimelineSelectionTest(unittest.TestCase):
             "kind": "diff",
             "display_time": "2026-11-08 10:00",
             "complete": True,
-            "base_resolved_realpath": "/set",
+            "base_realpath": "/set",
         }
         r_full1 = _MiniWidget()
         r_diff1 = _MiniWidget()
@@ -533,13 +533,23 @@ class FastScanAndTimelineSelectionTest(unittest.TestCase):
 
         # Chronological order: oldest (p_full1) -> newest (p_diff1)
         self.assertEqual(list(panel["timeline_nodes"].keys()), [p_full1["key"], p_diff1["key"]])
-        for node in panel["timeline_nodes"].values():
-            node["event"].get_style_context = mock.MagicMock(return_value=_FakeStyleCtx())
+        ctxs = {}
+        for k, node in panel["timeline_nodes"].items():
+            ctx = _FakeStyleCtx()
+            ctxs[k] = ctx
+            node["event"].get_style_context = mock.MagicMock(return_value=ctx)
+
+        # Initially p_diff1 is selected -> p_diff1 has rz-tl-selected and p_full1 has rz-tl-base-green
+        handler_mod.Handler._update_recovery_point_timeline_styles(dummy, Mode.RESTORE)
+        self.assertIn("rz-tl-selected", ctxs[p_diff1["key"]].classes)
+        self.assertIn("rz-tl-base-green", ctxs[p_full1["key"]].classes)
 
         # Clicking full1 node activates r_full1 radio and updates selected_key
         panel["timeline_nodes"][p_full1["key"]]["event"].trigger("button-press-event")
         self.assertTrue(r_full1.get_active())
         self.assertEqual(panel["selected_key"], p_full1["key"])
+        self.assertIn("rz-tl-selected", ctxs[p_full1["key"]].classes)
+        self.assertNotIn("rz-tl-base-green", ctxs[p_full1["key"]].classes)
 
     def test_finish_backup_set_fast_scan_ignores_stale_generation(self):
         import handler as handler_mod
@@ -610,9 +620,9 @@ class FastScanAndTimelineSelectionTest(unittest.TestCase):
         f1 = {"path": "/set", "realpath": "/set", "kind": "full", "is_root": True, "display_time": "2026-12-01 10:00"}
         d1 = {"path": "/set/snapshots/d1", "realpath": "/set/snapshots/d1", "kind": "diff", "base_resolved_realpath": "/set"}
         f2 = {"path": "/set/snapshots/f2", "realpath": "/set/snapshots/f2", "kind": "full", "is_root": False}
-        d2 = {"path": "/set/snapshots/d2", "realpath": "/set/snapshots/d2", "kind": "diff", "base_resolved_realpath": "/set"}
-        d3 = {"path": "/set/snapshots/d3", "realpath": "/set/snapshots/d3", "kind": "diff", "base_resolved_realpath": "/set/snapshots/f2"}
-        d_orphan = {"path": "/set/snapshots/do", "realpath": "/set/snapshots/do", "kind": "diff", "base_resolved_realpath": "/set/snapshots/missing"}
+        d2 = {"path": "/set/snapshots/d2", "realpath": "/set/snapshots/d2", "kind": "diff", "base_realpath": "/set"}
+        d3 = {"path": "/set/snapshots/d3", "realpath": "/set/snapshots/d3", "kind": "diff", "base_realpath": "/set/snapshots/f2"}
+        d_orphan = {"path": "/set/snapshots/do", "realpath": "/set/snapshots/do", "kind": "diff", "base_realpath": "/set/snapshots/missing"}
 
         groups = backup_set.group_timeline_by_full_base([f1, d1, f2, d2, d3, d_orphan])
         self.assertEqual(len(groups), 3)

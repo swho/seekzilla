@@ -1500,7 +1500,12 @@ def group_timeline_by_full_base(points):
     for pt in pts:
         if (pt or {}).get("kind") in ("full", "root_full"):
             continue
-        base_cand = (pt or {}).get("base_resolved_realpath") or (pt or {}).get("base_dir") or ""
+        base_cand = (
+            (pt or {}).get("base_resolved_realpath")
+            or (pt or {}).get("base_realpath")
+            or (pt or {}).get("base_dir")
+            or ""
+        )
         grp = by_norm.get(os.path.normpath(str(base_cand))) if base_cand else None
         if grp is not None:
             grp["diffs"].append(pt)

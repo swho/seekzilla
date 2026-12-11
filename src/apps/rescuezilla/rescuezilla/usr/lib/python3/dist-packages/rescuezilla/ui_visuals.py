@@ -821,8 +821,9 @@ def make_branch_bus_widget(
         return None, state
 
     da = Gtk.DrawingArea()
-    da.set_size_request(-1, 20)
-    da.set_hexpand(True)
+    da.set_size_request(-1, 18)
+    if hasattr(da, "set_halign") and hasattr(Gtk, "Align"):
+        da.set_halign(Gtk.Align.FILL)
 
     def _center_x(widget, fallback_x: float) -> float:
         try:

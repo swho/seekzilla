@@ -103,12 +103,18 @@ class _BranchBusWidget(QWidget):
             return
         w = max(2, self.width())
         h = max(6, self.height())
-        fx_pt = self._full_btn.mapTo(self, QPoint(self._full_btn.width() // 2, 0))
-        fx = float(fx_pt.x()) if self._full_btn.width() > 1 else w / 2.0
+        parent = self.parentWidget()
+        origin_x = self.mapTo(parent, QPoint(0, 0)).x() if parent is not None else 0
+        if parent is not None and parent.isAncestorOf(self._full_btn) and self._full_btn.width() > 1:
+            fx = float(
+                self._full_btn.mapTo(parent, QPoint(self._full_btn.width() // 2, 0)).x() - origin_x
+            )
+        else:
+            fx = w / 2.0
         cxs: list[float] = []
         for idx, btn in enumerate(self._child_btns):
-            if btn.width() > 1:
-                cxs.append(float(btn.mapTo(self, QPoint(btn.width() // 2, 0)).x()))
+            if parent is not None and parent.isAncestorOf(btn) and btn.width() > 1:
+                cxs.append(float(btn.mapTo(parent, QPoint(btn.width() // 2, 0)).x() - origin_x))
             else:
                 cxs.append(w * (idx + 0.5) / max(1, len(self._child_btns)))
 
@@ -119,28 +125,31 @@ class _BranchBusWidget(QWidget):
         max_x = max([fx] + cxs)
 
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-        gray = QColor("#94a3b8")
-        p.setPen(QPen(gray, 1.5))
-        p.setBrush(gray)
-        p.drawLine(QPointF(fx, 0.0), QPointF(fx, bus_y))
-        if max_x - min_x > 0.5:
-            p.drawLine(QPointF(min_x, bus_y), QPointF(max_x, bus_y))
-        for cx in cxs:
-            p.drawLine(QPointF(cx, bus_y), QPointF(cx, head_y))
-            p.drawPolygon(QPolygonF([QPointF(cx - 3.5, head_y), QPointF(cx + 3.5, head_y), QPointF(cx, tip_y)]))
-
-        if isinstance(self._active_index, int) and 0 <= self._active_index < len(cxs):
-            acx = cxs[self._active_index]
-            emerald = QColor("#059669")
-            p.setPen(QPen(emerald, 2.2))
-            p.setBrush(emerald)
+            gray = QColor("#94a3b8")
+            p.setPen(QPen(gray, 1.5))
+            p.setBrush(gray)
             p.drawLine(QPointF(fx, 0.0), QPointF(fx, bus_y))
-            if abs(acx - fx) > 0.5:
-                p.drawLine(QPointF(min(fx, acx), bus_y), QPointF(max(fx, acx), bus_y))
-            p.drawLine(QPointF(acx, bus_y), QPointF(acx, head_y))
-            p.drawPolygon(QPolygonF([QPointF(acx - 4.0, head_y), QPointF(acx + 4.0, head_y), QPointF(acx, tip_y)]))
+            if max_x - min_x > 0.5:
+                p.drawLine(QPointF(min_x, bus_y), QPointF(max_x, bus_y))
+            for cx in cxs:
+                p.drawLine(QPointF(cx, bus_y), QPointF(cx, head_y))
+                p.drawPolygon(QPolygonF([QPointF(cx - 3.5, head_y), QPointF(cx + 3.5, head_y), QPointF(cx, tip_y)]))
+
+            if isinstance(self._active_index, int) and 0 <= self._active_index < len(cxs):
+                acx = cxs[self._active_index]
+                emerald = QColor("#059669")
+                p.setPen(QPen(emerald, 2.2))
+                p.setBrush(emerald)
+                p.drawLine(QPointF(fx, 0.0), QPointF(fx, bus_y))
+                if abs(acx - fx) > 0.5:
+                    p.drawLine(QPointF(min(fx, acx), bus_y), QPointF(max(fx, acx), bus_y))
+                p.drawLine(QPointF(acx, bus_y), QPointF(acx, head_y))
+                p.drawPolygon(QPolygonF([QPointF(acx - 4.0, head_y), QPointF(acx + 4.0, head_y), QPointF(acx, tip_y)]))
+        finally:
+            p.end()
 
 
 class MainWindow(QMainWindow):
