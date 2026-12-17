@@ -379,6 +379,7 @@ class BuildRecipeTest(unittest.TestCase):
             self.assertTrue(blocks, codename)
             for block in blocks:
                 self.assertIn('"libisal2"', block, codename)
+                self.assertIn('"nilfs-tools"', block, codename)  # libnilfs.so.0 for partclone.nilfs2
 
 
 if __name__ == "__main__":

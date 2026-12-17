@@ -242,6 +242,8 @@ pkgs_specific_to_ubuntu2510_questing=(
                        "nouveau-firmware"
                        # Intel Intelligent Storage Acceleration Library
                        "libisal2"
+                       # partclone.nilfs2 needs libnilfs.so.0 (it could not start in earlier releases)
+                       "nilfs-tools"
 )
 
 # Since Ubuntu 26.04 ("Resolute") released in April 2026, the 'linux-firmware' package has been split into granular packages [1]
@@ -328,6 +330,8 @@ pkgs_specific_to_ubuntu2604_resolute=(
                        "${pkgs_granular_linux_firmware_all_arch_resolute[@]}"
                        # Intel Intelligent Storage Acceleration Library
                        "libisal2"
+                       # partclone.nilfs2 needs libnilfs.so.0 (it could not start in earlier releases)
+                       "nilfs-tools"
                        # volumeicon-alsa not available for resolute
                        "pnmixer"
 )
@@ -374,6 +378,8 @@ pkgs_specific_to_ubuntu2404_noble=(
                        "libxkbcommon-x11-0"
                        # Intel Intelligent Storage Acceleration Library: partclone's fast CRC32 (SeekZilla v2.4.2)
                        "libisal2"
+                       # partclone.nilfs2 needs libnilfs.so.0 (it could not start in earlier releases)
+                       "nilfs-tools"
 )
 
 pkgs_specific_to_ubuntu2404_noble_arm64=(
@@ -404,6 +410,8 @@ pkgs_specific_to_ubuntu2404_noble_arm64=(
                        "nouveau-firmware"
                        # Intel Intelligent Storage Acceleration Library: partclone's fast CRC32 (SeekZilla v2.4.2)
                        "libisal2"
+                       # partclone.nilfs2 needs libnilfs.so.0 (it could not start in earlier releases)
+                       "nilfs-tools"
 )
 
 # Languages on the system
