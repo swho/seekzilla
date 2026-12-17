@@ -39,6 +39,7 @@ from unittest import mock
 
 import backup_manager
 import backup_set
+import local_clock
 import block_hash as bh
 import diff_format as df
 import diff_synthesizer as ds
@@ -1633,7 +1634,7 @@ def load_handler_class(extra_ns):
         "datetime": _dt.datetime, "block_hash": bh, "Utility": Utility,
         "Mode": wizard_state.Mode, "Page": wizard_state.Page, "_": lambda s: s,
         "compute_backup_dest_dirs": backup_manager.compute_backup_dest_dirs,
-        "re": re, "backup_set": backup_set, "join_sentences": utility.join_sentences,
+        "re": re, "backup_set": backup_set, "local_clock": local_clock, "join_sentences": utility.join_sentences,
     }
     ns.update(extra_ns)
     exec(compile(ast.Module(body=body, type_ignores=[]), path, "exec"), ns)

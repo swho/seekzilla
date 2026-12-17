@@ -38,6 +38,15 @@ if [[ ! -f "/usr/local/bin/partclone-nbd" ]]; then
     echo "Error: failed to find partclone-nbd binary in expected location"
 fi
 
+# SeekZilla v2.4.2: the packaged partclone does not declare its library dependencies, so make sure that every
+# partclone tool can really start (e.g. libisal2 is installed) instead of finding out during a backup.
+for f in /usr/local/sbin/partclone.*; do
+    if ldd "$f" 2>/dev/null | grep "not found"; then
+        echo "Error: $f is missing a shared library."
+        exit 1
+    fi
+done
+
 # Delete the now-installed deb files from the chroot filesystem
 rm /*.deb
 

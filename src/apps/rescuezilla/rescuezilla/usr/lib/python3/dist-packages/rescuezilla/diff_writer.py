@@ -4,6 +4,8 @@
 #   Derived from Rescuezilla (Copyright (C) 2019-2025 Rescuezilla.com)
 #   Added 2026-11-28 (Community Fork): SeekZilla Phase 2 streaming
 #   differential writer (GPL-3.0-or-later).
+#   Modified 2026-12-17 (Community Fork, v2.4.2): CRC32 + SHA-256 work on a
+#   thread pool (--hash-threads); the output bytes do not depend on it.
 # ----------------------------------------------------------------------
 #   This program is free software: you can redistribute it and/or modify
 #   it under the terms of the GNU General Public License as published by
@@ -32,6 +34,8 @@ pipe.
 """
 
 import argparse
+import collections
+import concurrent.futures
 import json
 import signal
 import sys
@@ -56,9 +60,25 @@ class FallbackFullError(Exception):
 
 
 class _DiffSink(_bh.ChunkSink):
-    def __init__(self, base: _bh.BlockHashIndex, frame_writer_factory):
+    """Compares every chunk with the base and writes the changed ones in order.
+
+    With more than one hash thread (v2.4.2) the CRC32 of every reseeded
+    checksum group, the SHA-256 of every chunk and the comparison run on a
+    thread pool (hashlib and zlib release the GIL). The calling thread parses,
+    and commits the results strictly in stream order, so stdout, the metadata
+    and the index are byte-identical to the single-thread mode. Pieces are
+    memoryviews of the immutable `bytes` passed to the parser's feed().
+    """
+
+    def __init__(self, base: _bh.BlockHashIndex, frame_writer_factory, hash_threads=None):
         self.base = base
         self._frame_writer_factory = frame_writer_factory
+        self._hash_threads = hash_threads
+        self.hash_threads = 1
+        self._pool: Optional[concurrent.futures.ThreadPoolExecutor] = None
+        self._pending: collections.deque = collections.deque()
+        self._jobs: list = []
+        self._pieces: list = []
         self.frame_writer: Optional[_sc.SeekableFrameWriter] = None
         self.delta_bitmap = bytearray()
         # Packed <QQQ entries (24 B each) instead of a list of tuples.
@@ -110,29 +130,109 @@ class _DiffSink(_bh.ChunkSink):
         self.delta_bitmap = bytearray(delta_bitmap_len)
         # Only now (compatibility proven) may stdout output begin.
         self.frame_writer = self._frame_writer_factory()
+        self.hash_threads = max(
+            1,
+            int(
+                self._hash_threads
+                or _sc.default_bhash_threads(self.frame_writer.workers)
+            ),
+        )
+        if self.hash_threads > 1:
+            # Read by the parser right after this callback.
+            self.defers_group_crc = True
+            self._pool = concurrent.futures.ThreadPoolExecutor(
+                max_workers=self.hash_threads, thread_name_prefix="rzdiff-hash"
+            )
 
     def on_chunk_start(self, chunk_idx, bm_slice, used_count, n_blocks) -> None:
         self._hasher = _bh.new_chunk_hasher(n_blocks, bm_slice)
         self._chunk_buf = bytearray()
+        self._pieces = []
 
     def on_chunk_data(self, data) -> None:
+        if self._pool is not None:
+            self._pieces.append(data)
+            return
         self._hasher.update(data)
         self._chunk_buf += data
 
     def on_chunk_end(self, chunk_idx) -> None:
-        digest = self._hasher.digest()
+        hasher = self._hasher
         self._hasher = None
+        if self._pool is not None:
+            self._jobs.append((0, chunk_idx, hasher, self._pieces))
+            self._pieces = []
+            return
         used = self._chunk_buf
         self._chunk_buf = bytearray()
-        self.used_bytes_total += len(used)
-        if digest == self.base.get_digest(chunk_idx):
+        changed = hasher.digest() != self.base.get_digest(chunk_idx)
+        self._commit_chunk(chunk_idx, len(used), used if changed else None)
+
+    def on_group_crc(self, pieces, stored_crc, group_index) -> None:
+        self._jobs.append((1, group_index, stored_crc, pieces))
+
+    def _commit_chunk(self, chunk_idx, used_len, changed_data) -> None:
+        """Account for one chunk; `changed_data` is None when it equals the base."""
+        self.used_bytes_total += used_len
+        if changed_data is None:
             self.unchanged_chunks += 1
             return
         self.changed_chunks += 1
         _df.set_chunk_bit(self.delta_bitmap, chunk_idx)
-        self.offsets.append(chunk_idx, self.delta_offset, len(used))
-        self.delta_offset += len(used)
-        self.frame_writer.write(used)
+        self.offsets.append(chunk_idx, self.delta_offset, used_len)
+        self.delta_offset += used_len
+        self.frame_writer.write(changed_data)
+
+    # -- parallel helpers (v2.4.2) ---------------------------------------
+
+    def _run_jobs(self, jobs):
+        """Pool task: (first CRC error or None, [(chunk_idx, used_len, data or None)])."""
+        error = None
+        results = []
+        for kind, index, arg, pieces in jobs:
+            if kind == 0:
+                for piece in pieces:
+                    arg.update(piece)
+                used_len = sum(len(piece) for piece in pieces)
+                changed = arg.digest() != self.base.get_digest(index)
+                results.append((index, used_len, b"".join(pieces) if changed else None))
+            elif error is None:
+                error = _bh._verify_group_crc(pieces, arg, index)
+        return error, results
+
+    def submit_jobs(self) -> None:
+        """Queue the work collected by one feed(); commit the oldest finished results."""
+        if self._pool is None:
+            return
+        if self._jobs:
+            jobs = self._jobs
+            self._jobs = []
+            self._pending.append(self._pool.submit(self._run_jobs, jobs))
+        while self._pending and (
+            len(self._pending) > 2 * self.hash_threads or self._pending[0].done()
+        ):
+            self._commit_oldest()
+
+    def _commit_oldest(self) -> None:
+        error, results = self._pending.popleft().result()
+        if error:
+            raise _bh.PartcloneStreamError(error)
+        for chunk_idx, used_len, changed_data in results:
+            self._commit_chunk(chunk_idx, used_len, changed_data)
+
+    def drain(self) -> None:
+        """Wait for and commit every queued result (the first CRC error wins)."""
+        self.submit_jobs()
+        while self._pending:
+            self._commit_oldest()
+
+    def close_pool(self) -> None:
+        pool = self._pool
+        self._pool = None
+        self._pending.clear()
+        self._jobs = []
+        if pool is not None:
+            pool.shutdown(wait=True, cancel_futures=True)
 
 
 def write_diff_stream(
@@ -148,11 +248,14 @@ def write_diff_stream(
     frame_size: Optional[int] = None,
     threads: Optional[int] = None,
     stats_json_output: Optional[str] = None,
+    hash_threads: Optional[int] = None,
 ) -> dict:
     """Run the differential writer; returns a stats dict.
 
     Raises FallbackFullError before any stdout byte or output file is written
     when the new stream is not compatible with the base `.rzbhash`.
+    `hash_threads=None` selects the same default as the full backup's
+    `.rzbhash` threads; 1 is the original inline mode.
     """
     try:
         base = _bh.load_bhash_file(base_bhash_path)
@@ -175,7 +278,7 @@ def write_diff_stream(
             stats=comp_stats,
         )
 
-    sink = _DiffSink(base, factory)
+    sink = _DiffSink(base, factory, hash_threads)
     parser = _bh.PartcloneStreamParser(sink, chunk_size=base.chunk_size)
     t0 = time.monotonic()
     try:
@@ -187,6 +290,10 @@ def write_diff_stream(
                 parser.feed(piece)
             except (_bh.PartcloneUnsupportedError, _bh.ChunkGeometryError) as exc:
                 raise FallbackFullError(str(exc)) from exc
+            except _bh.PartcloneStreamError:
+                sink.drain()  # an earlier (deferred) CRC error wins
+                raise
+            sink.submit_jobs()
             if parser.is_partclone is False:
                 raise FallbackFullError("input is not a Partclone v0002 image stream")
         if parser.is_partclone is None:
@@ -198,6 +305,7 @@ def write_diff_stream(
                 else f"input ended after {parser.bytes_consumed} bytes inside the "
                 "Partclone magic"
             )
+        sink.drain()
         parser.finish()
         if not parser.is_partclone:
             raise FallbackFullError("input is not a Partclone v0002 image stream")
@@ -206,6 +314,8 @@ def write_diff_stream(
         if sink.frame_writer is not None:
             sink.frame_writer.abort()
         raise
+    finally:
+        sink.close_pool()
 
     if decomp_total != sink.delta_offset:
         raise RuntimeError(
@@ -236,6 +346,7 @@ def write_diff_stream(
         "level": comp_stats.get("level"),
         "backend": comp_stats.get("backend"),
         "frame_size": comp_stats.get("frame_size"),
+        "hash_threads": sink.hash_threads,
         "num_chunks": parser.num_chunks,
         "chunk_size": parser.chunk_size,
         "changed_chunks": sink.changed_chunks,
@@ -263,7 +374,8 @@ def write_diff_stream(
 def format_stats_line(stats: dict) -> str:
     return (
         f"{STATS_LINE_PREFIX} fmt={stats.get('fmt')} level={stats.get('level')} "
-        f"backend={stats.get('backend')} chunks={stats.get('num_chunks')} "
+        f"backend={stats.get('backend')} hash_threads={stats.get('hash_threads')} "
+        f"chunks={stats.get('num_chunks')} "
         f"changed_chunks={stats.get('changed_chunks')} "
         f"unchanged_chunks={stats.get('unchanged_chunks')} "
         f"empty_chunks={stats.get('empty_chunks')} used_bytes={stats.get('used_bytes')} "
@@ -284,6 +396,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--level", type=int, default=3)
     parser.add_argument("--frame-size", type=int, default=None)
     parser.add_argument("--threads", type=int, default=None)
+    parser.add_argument(
+        "--hash-threads",
+        type=int,
+        default=None,
+        help="Threads for CRC32/SHA-256 work (default: 1..4 by CPU count; 1 = inline)",
+    )
     parser.add_argument("--stats-json-output", default=None)
     parser.add_argument("--print-stats", action="store_true", default=False)
     args = parser.parse_args(argv)
@@ -303,6 +421,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
+    _sc.enlarge_pipe(sys.stdin.buffer)
 
     try:
         stats = write_diff_stream(
@@ -317,6 +436,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             frame_size=args.frame_size,
             threads=args.threads,
             stats_json_output=args.stats_json_output,
+            hash_threads=args.hash_threads,
         )
     except FallbackFullError as exc:
         sys.stderr.write(f"diff_writer fallback-full: {exc}\n")

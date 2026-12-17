@@ -43,6 +43,7 @@ from restore_manager import RestoreManager
 from utility import Utility, ErrorMessageModalPopup
 from verify_manager import VerifyManager
 from handler import Handler
+from local_clock import apply_local_time
 
 import gi
 
@@ -65,6 +66,9 @@ def main():
     if not is_root():
         print("Rescuezilla must run as root.")
         exit(0)
+
+    # SeekZilla v2.4.2: the live USB runs in UTC; backup names use local time.
+    apply_local_time()
 
     gettext_translation_search_path = (
         sys.base_prefix

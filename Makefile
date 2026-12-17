@@ -152,6 +152,10 @@ partclone-latest: SRC_DIR=$(shell pwd)/src/third-party/partclone-latest
 partclone-latest: AMD64_BUILD_DIR=$(BASE_BUILD_DIRECTORY)/$(CODENAME).$(ARCH)
 partclone-latest: PARTCLONE_LATEST_BUILD_DIR=$(AMD64_BUILD_DIR)/partclone-latest
 partclone-latest: PARTCLONE_PKG_VERSION=0.3.47
+# SeekZilla v2.4.2: hardware CRC32 through Intel ISA-L. Without it partclone computes the image checksum one
+# byte at a time, which caps every backup at a few hundred MB/s. ISA-L is linked dynamically, so this is limited to
+# the releases whose package list (chroot-steps-part-1.sh) installs "libisal2".
+partclone-latest: PARTCLONE_ISAL_OPT=$(if $(filter noble questing resolute,$(CODENAME)),--enable-isal,)
 partclone-latest:
 	# DANGER: Deletes build folder recursively. This can end very badly if a variable is not defined correctly.
 	# TODO: FIX THIS
@@ -162,7 +166,9 @@ partclone-latest:
 	# Since it's a cloned folder of a git repository, it's also needs git safe.directory
 	git config --global --add safe.directory "$(PARTCLONE_LATEST_BUILD_DIR)"
 	cd $(PARTCLONE_LATEST_BUILD_DIR) && autoreconf -i
-	cd $(PARTCLONE_LATEST_BUILD_DIR) && ./configure --enable-ncursesw --enable-static --enable-extfs --enable-reiser4 --enable-ntfs --enable-fat --enable-exfat --enable-hfsp --enable-apfs --enable-btrfs --enable-minix --enable-f2fs --enable-nilfs2
+	cd $(PARTCLONE_LATEST_BUILD_DIR) && ./configure --enable-ncursesw --enable-static --enable-extfs --enable-reiser4 --enable-ntfs --enable-fat --enable-exfat --enable-hfsp --enable-apfs --enable-btrfs --enable-minix --enable-f2fs --enable-nilfs2 $(PARTCLONE_ISAL_OPT)
+	# Fail the build rather than silently shipping the slow checksum.
+	if [ -n "$(PARTCLONE_ISAL_OPT)" ]; then grep -q '^#define HAVE_ISAL' $(PARTCLONE_LATEST_BUILD_DIR)/config.h; fi
 	cd $(PARTCLONE_LATEST_BUILD_DIR) && make
 	# Create deb package from a standard Makefile's `make install` using the checkinstall tool (for cleaner uninstall)
 	cd $(PARTCLONE_LATEST_BUILD_DIR) && checkinstall --install=no --pkgname partclone --pkgversion $(PARTCLONE_PKG_VERSION) --pkgrelease 1 --maintainer 'rescuezilla@gmail.com' -D --default  make install

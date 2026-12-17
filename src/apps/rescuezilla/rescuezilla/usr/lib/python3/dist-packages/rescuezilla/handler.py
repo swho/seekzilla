@@ -53,6 +53,7 @@ from parser.fogproject_image import FogProjectImage
 from parser.metadata_only_image import MetadataOnlyImage
 from parser.qemu_image import QemuImage
 from restore_manager import RestoreManager
+import local_clock
 import ui_visuals
 from verify_manager import VerifyManager
 
@@ -7113,6 +7114,7 @@ class Handler:
 
     def get_backup_step5_default_name(self, timestamp_str=None):
         if timestamp_str is None:
+            local_clock.apply_local_time()  # the network may have set the clock since startup
             timestamp_str = datetime.today().strftime("%Y-%m-%d-%H%M")
         _keys, choices = self._get_step5_choices()
         return backup_set.default_step5_name(choices, timestamp_str)

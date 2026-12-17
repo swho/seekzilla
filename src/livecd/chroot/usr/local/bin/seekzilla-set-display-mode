@@ -6,6 +6,8 @@
 #
 #   Copyright (C) 2026 Rescuezilla Seekable-Index Community Fork Contributors
 #   Added 2026-11-28 (Community Fork): new file.
+#   Modified 2026-12-17 (Community Fork, v2.4.2): text size follows the
+#   physical size of the panel (Xft.dpi), seekzilla_dpi= override.
 # ----------------------------------------------------------------------
 #   This program is free software: you can redistribute it and/or modify
 #   it under the terms of the GNU General Public License as published by
@@ -41,6 +43,15 @@ Strategy per connected, active output that exceeds the cap:
             re-applied by ``/etc/X11/Xsession.d/35seekzilla-hidpi`` (after
             LightDM merges ``~/.Xresources``), and best-effort update
             ``~/.Xresources`` when writable.
+
+Text size (v2.4.2): a readable *resolution* is not enough on a small panel.
+1920x1200 on a 16-inch laptop is 142 pixels per inch, so text drawn for the
+default ``Xft.dpi: 100`` is about a third smaller than on a desktop monitor.
+After the resolution is settled, ``Xft.dpi`` is raised to the real pixel
+density reported by the panel (EDID millimetres), but never so far that the
+screen holds less than the 1280x800 layout the wizard is tested with, and
+never below the default. Override with ``SEEKZILLA_DPI`` or the kernel command
+line token ``seekzilla_dpi=<96..240>``; ``seekzilla_dpi=off`` keeps the default.
 
 Runtime mode ALWAYS exits 0 so it can never break the login.  Only the
 explicit ``--check`` flag returns non-zero (1 when a change would be made).
@@ -83,6 +94,14 @@ ASPECT_32_9_THRESHOLD = 3.0
 FALLBACK_MIN_W, FALLBACK_MAX_W = 1280, 1920
 FALLBACK_MIN_H, FALLBACK_MAX_H = 720, 1200
 
+# Text size (Xft.dpi).
+DEFAULT_DPI = 100  # ~/.Xresources of the live user
+MIN_RAISED_DPI = 110  # smaller corrections are not worth a change
+DPI_OVERRIDE_RANGE = (96, 240)
+LAYOUT_MIN_W, LAYOUT_MIN_H = 1280, 800  # room kept for the wizard, at DEFAULT_DPI
+PANEL_MIN_INCH, PANEL_MAX_INCH = 9.0, 60.0  # outside: EDID size is a placeholder or a projector
+_MM_PER_INCH = 25.4
+
 _NATIVE_ALIASES = {"native", "off", "0", "none", "no", "false", "disable", "disabled"}
 _720P_ALIASES = {"720p", "720"}
 _1080P_ALIASES = {"1080p", "1080", "default", "auto", "on", "1", "yes", "true"}
@@ -93,6 +112,7 @@ _HEADER_RE = re.compile(
     r"(?:\s+(?P<w>\d+)x(?P<h>\d+)\+(?P<x>-?\d+)\+(?P<y>-?\d+))?"
     r"(?:\s+(?P<rotation>normal|left|inverted|right)(?=\s|$))?"
 )
+_MM_RE = re.compile(r"\s(?P<w>\d+)mm x (?P<h>\d+)mm\s*$")
 _MODE_RE = re.compile(r"^\s+(?P<name>(?P<w>\d+)x(?P<h>\d+)(?P<rest>\S*))\s+(?P<rates>\d.*)$")
 _RATE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([*+]{0,2})")
 
@@ -173,6 +193,7 @@ def parse_xrandr_query(text):
                 current = None
                 continue
             geom = m.group("w") is not None
+            mm = _MM_RE.search(line)
             current = {
                 "name": m.group("name"),
                 "connected": m.group("state") != "disconnected",
@@ -182,6 +203,8 @@ def parse_xrandr_query(text):
                 "x": int(m.group("x")) if geom else None,
                 "y": int(m.group("y")) if geom else None,
                 "rotation": m.group("rotation") or "normal",
+                "width_mm": int(mm.group("w")) if mm else 0,
+                "height_mm": int(mm.group("h")) if mm else 0,
                 "index": len(outputs),
                 "modes": [],
             }
@@ -248,11 +271,16 @@ def _find_mode(output, width, height, allow_interlaced=False):
 def compute_scale(width, height, pref=DEFAULT_PREF):
     """Uniform Tier 2 zoom factor (<1 = magnify) for a too-large mode.
 
+    720p               -> fit inside the 720p cap, clamped to [0.25, 0.85]
     w >= 3200          -> 0.5 (exact 2x, 4K -> 1080p)
     2400 <= w < 3200   -> round(1920 / w, 4) clamped to [0.5, 0.85]
     otherwise          -> round(min(cap_w / w, cap_h / h), 4) clamped to
                           [0.5, 0.85] (e.g. tall 1920x1440 panels)
     """
+    if pref == PREF_720P:
+        cap_w, cap_h = CAPS[pref]
+        s = round(min(float(cap_w) / width, float(cap_h) / height), 4)
+        return max(0.25, min(0.85, s))
     if width >= 3200:
         return 0.5
     if width >= 2400:
@@ -432,6 +460,113 @@ def xrdb_dpi_for(actions):
 
 
 # ----------------------------------------------------------------------
+# Text size
+# ----------------------------------------------------------------------
+def read_dpi_preference(environ=None, cmdline=None):
+    """Return (dpi, source): an int, 0 for "off", or None for automatic."""
+    if environ is None:
+        environ = os.environ
+    value = (environ.get("SEEKZILLA_DPI") or "").strip()
+    source = "env SEEKZILLA_DPI"
+    if not value:
+        if cmdline is None:
+            try:
+                with open("/proc/cmdline", "r", encoding="utf-8", errors="replace") as f:
+                    cmdline = f.read()
+            except OSError:
+                cmdline = ""
+        source = "cmdline seekzilla_dpi"
+        for token in cmdline.split():
+            if token.startswith("seekzilla_dpi="):
+                value = token.split("=", 1)[1].strip().lower()  # last one wins
+    value = value.lower()
+    if value in ("off", "no", "none", "false", "0", "default"):
+        return 0, "%s=%s" % (source, value)
+    if value.isascii() and value.isdigit():
+        low, high = DPI_OVERRIDE_RANGE
+        if low <= int(value) <= high:
+            return int(value), "%s=%s" % (source, value)
+    if value and value != "auto":
+        return None, "%s=%s unrecognised, using automatic" % (source, value)
+    return None, "automatic"
+
+
+def output_pixels_per_inch(output, logical):
+    """Pixels per inch of a panel showing `logical` (w, h); None if its size is unknown."""
+    w, h = logical
+    mm = sorted((output.get("width_mm") or 0, output.get("height_mm") or 0))
+    px = sorted((w or 0, h or 0))
+    if not mm[0] or not px[0]:
+        return None
+    inches = (mm[0] ** 2 + mm[1] ** 2) ** 0.5 / _MM_PER_INCH
+    if not PANEL_MIN_INCH <= inches <= PANEL_MAX_INCH:
+        return None
+    # Placeholder EDID sizes (e.g. 160mm x 90mm) rarely match the real shape.
+    if abs(float(mm[1]) / mm[0] - float(px[1]) / px[0]) > 0.25:
+        return None
+    return (px[0] ** 2 + px[1] ** 2) ** 0.5 / inches
+
+
+def choose_text_dpi(outputs, actions):
+    """Xft.dpi for the final resolution, or None to keep the default.
+
+    The densest panel decides (X has one Xft.dpi for all outputs); the output
+    with the least room limits it, so the wizard still fits everywhere.
+    """
+    by_name = {a["output"]: a for a in actions}
+    densest = None
+    limit = None
+    for output in active_outputs(outputs):
+        action = by_name.get(output["name"])
+        w, h = action["logical"] if action else (output["width"], output["height"])
+        ppi = output_pixels_per_inch(output, (w, h))
+        if ppi is not None:
+            densest = ppi if densest is None else max(densest, ppi)
+        room = DEFAULT_DPI * min(float(w) / LAYOUT_MIN_W, float(h) / LAYOUT_MIN_H)
+        limit = room if limit is None else min(limit, room)
+    if densest is None:
+        return None
+    dpi = int(min(5 * round(densest / 5.0), limit))
+    return dpi if dpi >= MIN_RAISED_DPI else None
+
+
+def apply_text_dpi(
+    display_result, dpi_pref=None, runner=None, log=None, dry_run=False,
+    xresources_path=None, dpi_state_file=None,
+):
+    """Set Xft.dpi after apply_display_mode(). Returns the DPI or None; never raises."""
+    runner = runner or default_runner
+    log = log or (lambda msg: None)
+    try:
+        if dpi_pref == 0:
+            log("text size: off, keeping the default")
+            return None
+        if dpi_pref:
+            dpi = int(dpi_pref)
+        elif display_result.get("status") in ("noop", "mode", "scale", "dry-run"):
+            dpi = choose_text_dpi(display_result.get("outputs") or [], display_result.get("actions") or [])
+        else:
+            return None  # native (untouched), failed, or Tier 3 already set a DPI
+        if dpi is None:
+            log("text size: default Xft.dpi %d is fine or the panel size is unknown" % DEFAULT_DPI)
+            return None
+        if dry_run:
+            log("dry-run: Xft.dpi %d" % dpi)
+            return dpi
+        # The state file is re-applied by Xsession.d/35seekzilla-hidpi after
+        # lightdm-session has merged ~/.Xresources (Xft.dpi: 100).
+        state_written = write_dpi_state_file(dpi, path=dpi_state_file)
+        xr_updated = update_xresources_dpi(dpi, path=xresources_path)
+        rc, _out, err = runner(["xrdb", "-merge"], input_text="Xft.dpi: %d\n" % dpi)
+        log("text size: Xft.dpi %d rc=%s dpi_state=%s xresources_updated=%s%s" % (
+            dpi, rc, state_written, xr_updated, (" " + err.strip()) if err.strip() else ""))
+        return dpi
+    except Exception as e:  # noqa: BLE001 - must never break login
+        log("text size: unexpected error: %s: %s" % (type(e).__name__, e))
+        return None
+
+
+# ----------------------------------------------------------------------
 # Execution
 # ----------------------------------------------------------------------
 def default_runner(argv, input_text=None, timeout=SUBPROCESS_TIMEOUT):
@@ -563,12 +698,14 @@ def apply_display_mode(
             query_text = out
 
         outputs = parse_xrandr_query(query_text)
+        result["outputs"] = outputs
         for o in outputs:
             if o["connected"]:
-                log("found %s %s%s modes=%d" % (
+                log("found %s %s%s %dx%dmm modes=%d" % (
                     o["name"],
                     "%dx%d+%d+%d" % (o["width"], o["height"], o["x"], o["y"]) if o["width"] else "inactive",
                     " primary" if o["primary"] else "",
+                    o["width_mm"], o["height_mm"],
                     len(o["modes"])))
 
         actions = plan_actions(outputs, pref)
@@ -660,12 +797,14 @@ def make_file_logger(path=None, echo=False):
 
 
 USAGE = """usage: seekzilla-set-display-mode [--dry-run] [--check] [--xrandr-file FILE] [--mode native|720p|1080p]
+                                  [--dpi auto|off|96..240]
 
   (no args)          detect and apply; always exits 0
   --dry-run          print the planned xrandr command, change nothing; exits 0
   --check            like --dry-run, but exit 1 if a change would be made
   --xrandr-file F    read `xrandr --query` output from F (implies --dry-run)
   --mode M           override the preference (beats env and /proc/cmdline)
+  --dpi N            override the text size (beats env and /proc/cmdline)
 """
 
 
@@ -675,6 +814,7 @@ def main(argv=None, runner=None):
     dry_run = False
     query_file = None
     mode_override = None
+    dpi_override = None
     try:
         i = 0
         while i < len(argv):
@@ -693,6 +833,9 @@ def main(argv=None, runner=None):
             elif arg == "--mode" and i + 1 < len(argv):
                 i += 1
                 mode_override = argv[i]
+            elif arg == "--dpi" and i + 1 < len(argv):
+                i += 1
+                dpi_override = argv[i]
             else:
                 print("seekzilla-set-display-mode: ignoring unknown argument %r" % arg, file=sys.stderr)
             i += 1
@@ -712,6 +855,11 @@ def main(argv=None, runner=None):
 
         result = apply_display_mode(pref, runner=runner, log=log, query_text=query_text, dry_run=dry_run)
         log("result: %s" % result["status"])
+        dpi_pref, dpi_source = read_dpi_preference(
+            environ=None if dpi_override is None else {"SEEKZILLA_DPI": dpi_override}
+        )
+        log("text size preference: %s" % dpi_source)
+        apply_text_dpi(result, dpi_pref, runner=runner, log=log, dry_run=dry_run)
         if check:
             return 1 if result["actions"] else 0
         return 0

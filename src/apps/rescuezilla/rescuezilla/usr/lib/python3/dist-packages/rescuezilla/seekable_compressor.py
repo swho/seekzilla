@@ -10,6 +10,7 @@
 #   and optional --bhash-output block-hash index (.rzbhash) generation.
 #   Modified 2026-12-04 (Community Fork, v2.3.2): --bhash-threads, the
 #   `.rzbhash` CRC32/SHA-256 work runs on a small thread pool.
+#   Modified 2026-12-17 (Community Fork, v2.4.2): larger input pipe.
 # ----------------------------------------------------------------------
 #   This program is free software: you can redistribute it and/or modify
 #   it under the terms of the GNU General Public License as published by
@@ -50,6 +51,7 @@ import collections
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import ctypes.util
+import fcntl
 import os
 import signal
 import struct
@@ -1178,6 +1180,18 @@ class SeekableFrameWriter:
         return False
 
 
+def enlarge_pipe(stream, size: int = 1024 * 1024) -> None:
+    """Best effort (v2.4.2): let the upstream process keep working while we are busy.
+
+    partclone writes 1 MiB at a time into a 64 KiB pipe by default, so it and
+    its reader mostly take turns instead of running at the same time.
+    """
+    try:
+        fcntl.fcntl(stream.fileno(), getattr(fcntl, "F_SETPIPE_SZ", 1031), size)
+    except (OSError, ValueError, AttributeError):
+        pass  # not a pipe, or above /proc/sys/fs/pipe-max-size
+
+
 def _write_file_atomic(path: str, blob: bytes) -> None:
     """tmp + fsync + os.replace; the tmp file is unlinked on any error."""
     out_dir = os.path.dirname(os.path.abspath(path))
@@ -1636,6 +1650,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
+    enlarge_pipe(sys.stdin.buffer)
 
     try:
         stats: dict = {}

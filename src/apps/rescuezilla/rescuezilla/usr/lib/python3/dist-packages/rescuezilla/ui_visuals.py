@@ -65,6 +65,23 @@ _RED = (0.82, 0.18, 0.20)
 _WHITE = (1.0, 1.0, 1.0)
 
 
+_BASE_DPI = 100.0  # Xft.dpi of the live desktop the fixed pixel sizes were drawn for
+
+
+def ui_scale() -> float:
+    """Scale for Cairo-drawn widgets so that they grow with the desktop text size.
+
+    GTK scales its own text with Xft.dpi; the step header, badges and icons are
+    drawn in pixels and would stay tiny on a dense laptop panel (v2.4.2).
+    """
+    try:
+        dpi = float(Gdk.Screen.get_default().get_resolution())
+    except Exception:
+        return 1.0
+    scale = dpi / _BASE_DPI
+    return min(scale, 2.5) if scale >= 1.1 else 1.0
+
+
 def _rounded_rect(ctx, x: float, y: float, w: float, h: float, r: float) -> None:
     r = min(r, w / 2.0, h / 2.0)
     ctx.new_sub_path()
@@ -442,12 +459,16 @@ def create_wizard_step_header(mode: str, step_index: int) -> Optional[object]:
     if cairo is None or not hasattr(Gtk, "DrawingArea"):
         return None
     area = Gtk.DrawingArea()
-    area.set_size_request(-1, 50)
+    scale = ui_scale()
+    area.set_size_request(-1, int(math.ceil(50 * scale)))
     area.set_hexpand(True)
 
     def _on_draw(_widget, ctx):
         alloc = area.get_allocation()
-        _draw_stepper_and_diagram(ctx, float(alloc.width), float(alloc.height), mode, step_index)
+        ctx.scale(scale, scale)
+        _draw_stepper_and_diagram(
+            ctx, alloc.width / scale, alloc.height / scale, mode, step_index
+        )
         return False
 
     area.connect("draw", _on_draw)
@@ -514,6 +535,7 @@ class StatusIconWidget:
         if cairo is None or not hasattr(Gtk, "DrawingArea"):
             return
         area = Gtk.DrawingArea()
+        size = int(round(size * ui_scale()))
         area.set_size_request(size, size)
 
         def _on_draw(_w, ctx):
@@ -531,12 +553,17 @@ class StatusIconWidget:
             self.widget.queue_draw()
 
 
-def render_inline_surface(kind: str, size: int = 18):
-    """Render an inline icon onto a Cairo ImageSurface (usable without GTK display)."""
+def render_inline_surface(kind: str, size: int = 18, pixels: Optional[int] = None):
+    """Render an inline icon onto a Cairo ImageSurface (usable without GTK display).
+
+    `size` is the drawing grid; `pixels` (default `size`) the real surface size.
+    """
     if cairo is None:
         return None
-    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    pixels = int(pixels or size)
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, pixels, pixels)
     ctx = cairo.Context(surf)
+    ctx.scale(pixels / float(size), pixels / float(size))
     ctx.set_antialias(cairo.ANTIALIAS_BEST)
     s = float(size)
     cx, cy = s / 2.0, s / 2.0
@@ -612,10 +639,11 @@ def make_inline_icon(kind: str, size: int = 18) -> Optional[object]:
         return None
     if not hasattr(Gdk, "pixbuf_get_from_surface"):
         return None
-    surf = render_inline_surface(kind, size=size)
+    pixels = int(round(size * ui_scale()))
+    surf = render_inline_surface(kind, size=size, pixels=pixels)
     if surf is None:
         return None
-    pixbuf = Gdk.pixbuf_get_from_surface(surf, 0, 0, size, size)
+    pixbuf = Gdk.pixbuf_get_from_surface(surf, 0, 0, pixels, pixels)
     if pixbuf is None:
         return None
     img = Gtk.Image.new_from_pixbuf(pixbuf)

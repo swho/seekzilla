@@ -372,6 +372,8 @@ pkgs_specific_to_ubuntu2404_noble=(
                        "libzstd1"
                        "libxcb-cursor0"
                        "libxkbcommon-x11-0"
+                       # Intel Intelligent Storage Acceleration Library: partclone's fast CRC32 (SeekZilla v2.4.2)
+                       "libisal2"
 )
 
 pkgs_specific_to_ubuntu2404_noble_arm64=(
@@ -400,6 +402,8 @@ pkgs_specific_to_ubuntu2404_noble_arm64=(
                        "volumeicon-alsa"
                        # Firmware package for NVidia cards from ~2009 (newer cards have firmware in the kernel)
                        "nouveau-firmware"
+                       # Intel Intelligent Storage Acceleration Library: partclone's fast CRC32 (SeekZilla v2.4.2)
+                       "libisal2"
 )
 
 # Languages on the system
