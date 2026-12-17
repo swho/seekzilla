@@ -288,6 +288,31 @@ class TextSizeTest(unittest.TestCase):
         changes, state = self._main(["--mode", "native", "--dpi", "180"], XRANDR_ROG_16)
         self.assertEqual((len(changes), state), (1, "Xft.dpi: 180\n"))
 
+    def test_default_is_restored_on_a_later_login(self):
+        with tempfile.TemporaryDirectory() as td:
+            state, xres, panel = (Path(td, n) for n in ("state", "xres", "panel"))
+            xres.write_text("Xft.dpi: 100\n")
+            panel.write_text("Global {\n  height=41\n  iconsize=33\n}\nPlugin {\n  height=7\n}\n")
+            paths = dict(dpi_state_file=str(state), xresources_path=str(xres), panel_path=str(panel))
+            laptop = {"status": "noop", "outputs": sdm.parse_xrandr_query(XRANDR_ROG_16), "actions": []}
+            for pref, dpi, height, icon in ((140, 140, 57, 46), (140, 140, 57, 46), (0, 100, 41, 33)):
+                r = FakeRunner("")
+                self.assertEqual(sdm.apply_text_dpi(laptop, pref, runner=r, **paths), dpi)
+                self.assertEqual(state.read_text(), "Xft.dpi: %d\n" % dpi)
+                self.assertEqual(xres.read_text(), "Xft.dpi: %d\n" % dpi)
+                self.assertEqual(panel.read_text(), "Global {\n  height=%d\n  iconsize=%d\n}\n"
+                                 "Plugin {\n  height=7\n}\n" % (height, icon))
+            state.unlink()
+            r = FakeRunner("")
+            self.assertIsNone(sdm.apply_text_dpi(laptop, 0, runner=r, **paths))
+            self.assertEqual(r.changes(), [])
+
+    @unittest.skipUnless((REPO / "src/livecd").is_dir(), "needs the repository")
+    def test_taskbar_constants_match_the_live_configuration(self):
+        text = (REPO / "src/livecd/chroot/home/ubuntu" / sdm.PANEL_CONFIG).read_text(encoding="utf-8")
+        for key, size in sdm.PANEL_SIZES.items():
+            self.assertEqual(re.search(r"(?m)^\s*%s=(\d+)" % key, text).group(1), str(size))
+
     def test_drawn_widgets_follow_the_text_size(self):
         for dpi, want in ((96.0, 1.0), (100.0, 1.0), (140.0, 1.4), (400.0, 2.5)):
             gdk = mock.Mock()
@@ -316,19 +341,18 @@ USB_ONLY = [
 
 @unittest.skipUnless(os.path.isfile(os.path.join(lc.ZONEINFO_DIR, "zone.tab")), "needs tzdata")
 class LocalTimeTest(unittest.TestCase):
-    def _zone(self, env=None, cmdline=LIVE, sync=False, linux=False):
+    def _zone(self, env=None, cmdline=LIVE, linux=False):
         env = {"LANG": "zh_TW.UTF-8"} if env is None else env
-        return lc.choose_zone(env, cmdline, sync, linux)[0]
+        return lc.choose_zone(env, cmdline, linux)[0]
 
     def test_zone_only_when_clock_is_utc(self):
-        self.assertEqual(self._zone(sync=True), "Asia/Taipei")
         self.assertEqual(self._zone(linux=True), "Asia/Taipei")
-        # Windows-only computer without network: the clock shows local time already.
+        # Windows-only computer: the clock shows local time already.
         self.assertEqual(self._zone(), "")
 
     def test_never_outside_the_live_usb_or_over_an_existing_choice(self):
-        self.assertEqual(self._zone(cmdline="root=/dev/sda1 quiet", sync=True), "")
-        self.assertEqual(self._zone(env={"LANG": "zh_TW.UTF-8", "TZ": "UTC"}, sync=True), "")
+        self.assertEqual(self._zone(cmdline="root=/dev/sda1 quiet", linux=True), "")
+        self.assertEqual(self._zone(env={"LANG": "zh_TW.UTF-8", "TZ": "UTC"}, linux=True), "")
 
     def test_locales(self):
         for name, want in (("ja_JP.UTF-8", "Asia/Tokyo"), ("zh_CN.UTF-8", "Asia/Shanghai"),
@@ -340,7 +364,7 @@ class LocalTimeTest(unittest.TestCase):
         self.assertEqual(self._zone(cmdline=LIVE + " seekzilla_tz=America/New_York"), "America/New_York")
         for bad in ("../../etc/passwd", "Nope/City", "/etc/localtime"):
             with self.subTest(bad=bad):
-                self.assertEqual(self._zone(cmdline=LIVE + " seekzilla_tz=" + bad, sync=True), "")
+                self.assertEqual(self._zone(cmdline=LIVE + " seekzilla_tz=" + bad, linux=True), "")
 
     def test_internal_linux_detection(self):
         self.assertTrue(lc.has_internal_linux(DISK_LINUX))

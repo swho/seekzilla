@@ -67,7 +67,7 @@ def main():
         print("Rescuezilla must run as root.")
         exit(0)
 
-    # SeekZilla v2.4.2: the live USB runs in UTC; backup names use local time.
+    # SeekZilla v2.4.2: the live USB runs in UTC; backup names use local time (local_clock.py).
     apply_local_time()
 
     gettext_translation_search_path = (

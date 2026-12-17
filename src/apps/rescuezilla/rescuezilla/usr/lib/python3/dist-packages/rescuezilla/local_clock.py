@@ -24,15 +24,16 @@ clock as it is. What the wall clock then shows depends on that hardware clock:
 
 * it holds local time (the Windows default): the live system already shows
   local time, and adding a time zone offset would make it wrong;
-* it holds UTC (the Linux default), or the clock was corrected over the
-  network: the live system shows UTC, which is hours off for the user.
+* it holds UTC (the Linux default): the live system shows UTC, which is hours
+  off for the user.
 
 `apply_local_time()` therefore sets the time zone of this process only when
-the system clock is known to be real UTC: after a network time sync, or when
 Linux is installed on an internal drive. With both Windows and Linux installed
-and no network the hardware clock cannot be told apart for certain; UTC is
-assumed, as Linux keeps rewriting it. It never changes the system clock, so
-file timestamps are not affected, and the name stays editable in the wizard.
+this is the usual case, not a certainty (either system can be configured
+otherwise). There is no network time to compare with: the live system masks
+the time sync service on purpose, because it rewrites the hardware clock.
+The system clock is never changed, so file timestamps are not affected, and
+the name stays editable in the wizard.
 
 The zone comes from `seekzilla_tz=<Area/City>` on the kernel command line, or
 from the country of the chosen language when that country has a single zone.
@@ -45,7 +46,6 @@ import time
 from typing import Iterable, Optional, Tuple
 
 ZONEINFO_DIR = "/usr/share/zoneinfo"
-TIMESYNC_FLAG = "/run/systemd/timesync/synchronized"
 CMDLINE_PATH = "/proc/cmdline"
 _ZONE_RE = re.compile(r"^[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+){0,2}$")
 _LOCALE_RE = re.compile(r"^[a-z]{2,3}_([A-Z]{2})(?:[.@].*)?$")
@@ -132,7 +132,6 @@ def has_internal_linux(lsblk_lines: Optional[Iterable[str]] = None) -> bool:
 def choose_zone(
     environ=None,
     cmdline: Optional[str] = None,
-    synchronized: Optional[bool] = None,
     internal_linux=None,
     zoneinfo_dir: str = ZONEINFO_DIR,
 ) -> Tuple[str, str]:
@@ -151,8 +150,6 @@ def choose_zone(
     zone = zone_from_locale(user_locale(environ), zoneinfo_dir)
     if not zone or not is_valid_zone(zone, zoneinfo_dir):
         return "", "no single time zone for the language"
-    if os.path.exists(TIMESYNC_FLAG) if synchronized is None else synchronized:
-        return zone, "clock set over the network"
     if has_internal_linux() if internal_linux is None else internal_linux:
         return zone, "Linux installed: hardware clock is UTC"
     return "", "hardware clock probably holds local time already"
@@ -161,7 +158,6 @@ def choose_zone(
 def apply_local_time() -> str:
     """Set this process's time zone if it is safe to; returns the zone or "".
 
-    Cheap enough to call again (a network time sync may arrive later).
     Never raises.
     """
     try:

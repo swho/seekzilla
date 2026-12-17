@@ -101,6 +101,10 @@ DPI_OVERRIDE_RANGE = (96, 240)
 LAYOUT_MIN_W, LAYOUT_MIN_H = 1280, 800  # room kept for the wizard, at DEFAULT_DPI
 PANEL_MIN_INCH, PANEL_MAX_INCH = 9.0, 60.0  # outside: EDID size is a placeholder or a projector
 _MM_PER_INCH = 25.4
+# Taskbar sizes of the live user's lxpanel configuration at DEFAULT_DPI; its
+# clock has two lines of text, which a fixed height would cut off.
+PANEL_CONFIG = ".config/lxpanel/default/panels/panel"
+PANEL_SIZES = {"height": 41, "iconsize": 33}
 
 _NATIVE_ALIASES = {"native", "off", "0", "none", "no", "false", "disable", "disabled"}
 _720P_ALIASES = {"720p", "720"}
@@ -530,9 +534,34 @@ def choose_text_dpi(outputs, actions):
     return dpi if dpi >= MIN_RAISED_DPI else None
 
 
+def update_panel_size(dpi, path=None):
+    """Scale the taskbar with the text (lxpanel starts after this program)."""
+    target = path if path is not None else os.path.join(os.path.expanduser("~"), PANEL_CONFIG)
+    try:
+        if os.path.islink(target) or not os.path.isfile(target):
+            return False
+        with open(target, "r", encoding="utf-8", errors="surrogateescape") as f:
+            old = f.read()
+        new = old
+        for key, size in PANEL_SIZES.items():
+            new = re.sub(
+                r"(?m)^(\s*%s=)\d+\s*$" % key,
+                lambda m, v=size: "%s%d" % (m.group(1), int(round(v * dpi / float(DEFAULT_DPI)))),
+                new, count=1,
+            )
+        if new == old:
+            return False
+        fd = os.open(target, os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write(new)
+        return True
+    except OSError:
+        return False
+
+
 def apply_text_dpi(
     display_result, dpi_pref=None, runner=None, log=None, dry_run=False,
-    xresources_path=None, dpi_state_file=None,
+    xresources_path=None, dpi_state_file=None, panel_path=None,
 ):
     """Set Xft.dpi after apply_display_mode(). Returns the DPI or None; never raises."""
     runner = runner or default_runner
@@ -540,16 +569,20 @@ def apply_text_dpi(
     try:
         if dpi_pref == 0:
             log("text size: off, keeping the default")
-            return None
-        if dpi_pref:
+            dpi = None
+        elif dpi_pref:
             dpi = int(dpi_pref)
         elif display_result.get("status") in ("noop", "mode", "scale", "dry-run"):
             dpi = choose_text_dpi(display_result.get("outputs") or [], display_result.get("actions") or [])
         else:
             return None  # native (untouched), failed, or Tier 3 already set a DPI
         if dpi is None:
-            log("text size: default Xft.dpi %d is fine or the panel size is unknown" % DEFAULT_DPI)
-            return None
+            if dpi_pref != 0:
+                log("text size: default Xft.dpi %d is fine or the panel size is unknown" % DEFAULT_DPI)
+            state = dpi_state_file if dpi_state_file is not None else dpi_state_path()
+            if not state or not os.path.isfile(state):
+                return None
+            dpi = DEFAULT_DPI  # an earlier login of this boot had raised it
         if dry_run:
             log("dry-run: Xft.dpi %d" % dpi)
             return dpi
@@ -557,9 +590,10 @@ def apply_text_dpi(
         # lightdm-session has merged ~/.Xresources (Xft.dpi: 100).
         state_written = write_dpi_state_file(dpi, path=dpi_state_file)
         xr_updated = update_xresources_dpi(dpi, path=xresources_path)
+        panel = update_panel_size(dpi, path=panel_path)
         rc, _out, err = runner(["xrdb", "-merge"], input_text="Xft.dpi: %d\n" % dpi)
-        log("text size: Xft.dpi %d rc=%s dpi_state=%s xresources_updated=%s%s" % (
-            dpi, rc, state_written, xr_updated, (" " + err.strip()) if err.strip() else ""))
+        log("text size: Xft.dpi %d rc=%s dpi_state=%s xresources_updated=%s taskbar=%s%s" % (
+            dpi, rc, state_written, xr_updated, panel, (" " + err.strip()) if err.strip() else ""))
         return dpi
     except Exception as e:  # noqa: BLE001 - must never break login
         log("text size: unexpected error: %s: %s" % (type(e).__name__, e))
