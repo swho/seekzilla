@@ -10,16 +10,26 @@ SeekZilla 是以 [Rescuezilla](https://github.com/rescuezilla/rescuezilla) 為�
 
 ---
 
-## 目前版本：v2.4
+## 目前版本：v2.4.4
 
 | 項目 | 內容 |
 |---|---|
-| 標籤 | `2.7.0-seekzilla-v2.4`（commit `0d5808de`） |
-| ISO 檔名 | `seekzilla-2.7.0-v2.4.amd64.noble.iso`（Ubuntu 24.04 Noble，64 位元，約 1.6 GB） |
-| SHA-256 | `58a6d6aaba5267701116f0c4ca6c9791b8c253fc95da953ebea28d2d638ab72e` |
+| 標籤 | `2.7.0-seekzilla-v2.4.4`（commit `f317d2d6`） |
+| ISO 檔名 | `seekzilla-2.7.0-v2.4.4.amd64.noble.iso`（Ubuntu 24.04 Noble，64 位元，約 1.6 GB） |
+| ISO SHA-256 | `0eeb2c9c3b70dddf2c6510a9f689aeb9eef8df1ab16790b208ac3219b9598539` |
+| 桌面版 Browser | `seekzilla-browser-v2.4.4.tar.gz`（在一般 Linux 桌面上瀏覽備份；ISO 內已內建） |
+| Browser SHA-256 | `686bd4ffc6199fd6c29b36e67c2ae0a649e3db01d2325a12be259d96922ab03b` |
+| 下載 | [GitHub Releases](https://github.com/swho/seekzilla/releases) |
 | 預設語言 | 繁體中文（開機選單也可改選其他語言） |
 
 ISO 可以直接複製到 [Ventoy](https://www.ventoy.net/) 隨身碟開機，也可以用任何 ISO 燒錄工具寫入 USB。自行建置請見下方〈[從原始碼建置](#從原始碼建置)〉。
+
+### v2.4 之後的更新
+
+- **v2.4.4**：SeekZilla Browser 從 NTFS 備份還原檔案時，依照檔案在磁碟上的順序讀取。備份放在 USB 硬碟、還原 109,548 個檔案（21.4 GB）的實測，由 335 秒降為 171 秒，結果逐檔相同。
+- **v2.4.3**：Browser 視窗不再超出筆電螢幕；FAT 分割區的檔案時間改用當地時區。
+- **v2.4.2**：備份與差異比對加速；依螢幕像素密度放大文字；備份名稱使用當地時間。
+- **v2.4.1**：Linux 把 `nvme0n1` 與 `nvme1n1` 對調時，仍能正確做差異備份。
 
 ---
 
@@ -120,16 +130,19 @@ ISO 可以直接複製到 [Ventoy](https://www.ventoy.net/) 隨身碟開機，�
 
 ---
 
-## v2.4 如何驗證
+## v2.4.4 如何驗證
 
 | 項目 | 結果 |
 |---|---|
-| 單元測試（Ubuntu Noble Docker） | 431 個測試通過（2 個需要 cairo 的測試在容器中略過） |
-| SeekZilla Browser 測試 | 225 個測試通過，含一個新的回歸測試，確保繪製時間軸分支線時座標只換算到上層元件（ISO 內的 Qt 6.4.2 遇到這種錯誤會直接當掉，較新的 Qt 只會警告） |
+| 單元測試（Ubuntu Noble Docker） | 478 個測試通過（2 個需要 cairo 的測試在容器中略過） |
+| SeekZilla Browser 測試 | 256 個測試通過 |
 | 靜態檢查 | `ruff --select F` 無錯誤 |
-| 發布前獨立審查 | Gemini 4 Hydrogen Medium 唯讀審查：無 Blocker；指出的高度計算問題已修正並加上回歸測試 |
-| VMware 端對端測試（整合測試 ISO，ISO 內程式與 commit 逐檔相同） | 用真實 `partclone` 依序做完整 → 差異 → 完整 → 差異四次備份；擷取本頁的備份／還原／驗證／Browser 畫面；刪除差異點；刪除初始完整備份並由 F2 遞補；再用 Browser 從遞補後的差異點還原兩個分割區（FAT、Btrfs），檔案 SHA-256 全部相符 |
-| Release ISO | 從標籤建置；不含 `openssh-server` 與測試用 SSH 金鑰；程式檔與標籤逐檔相同；GRUB 預設繁體中文；QEMU 開機進到歡迎畫面 |
+| 發布前獨立審查 | Gemini 4 Hydrogen Medium 唯讀審查：無 Blocker；確認成立的問題已修正並加上回歸測試 |
+| 真實備份的新舊版比較 | 從 USB 硬碟上的差異備份還原 109,548 個檔案，新舊兩版的內容（SHA-256）、大小、時間與權限都相同 |
+| VMware：真實 NTFS（整合測試 ISO，ISO 內程式與 commit 逐檔相同） | 用真實的 `partclone.ntfs` 對四種格式（叢集 512 B、4 KB、64 KB，以及 4 KB 磁區）做完整與差異備份，內容包含零散、壓縮、稀疏與硬連結檔案；還原後逐檔相符，還原途中同時瀏覽也相同 |
+| VMware：先前版本的項目 | 差異備份與磁碟改名、還原資料流與原分割區相同、1920×1200 與 1280×800 的 Browser 視窗、FAT 檔案時間，全部通過 |
+| VMware：備份集與刪除時間點（在 v2.4 測試，之後的版本沒有重跑） | 用真實 `partclone` 依序做完整 → 差異 → 完整 → 差異四次備份；擷取本頁的備份／還原／驗證／Browser 畫面；刪除差異點；刪除初始完整備份並由 F2 遞補；再用 Browser 從遞補後的差異點還原兩個分割區（FAT、Btrfs），檔案 SHA-256 全部相符 |
+| Release ISO | 從標籤建置；不含 `openssh-server` 與測試用 SSH 金鑰；程式檔與標籤逐檔相同；QEMU 開機進到歡迎畫面並開啟 Browser |
 
 ---
 

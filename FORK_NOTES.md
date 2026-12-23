@@ -184,6 +184,12 @@ In full compliance with the upstream **GNU General Public License v3.0 or later
 
 ## Current Verification Status
 
+- **Verified (`v2.4.4`, tag `2.7.0-seekzilla-v2.4.4` on `feature/seekable-index`)**:
+  - Ubuntu 24.04 Noble Docker (`Python 3.12`): 478 tests passing (2 skipped); SeekZilla Browser suite: 256 tests passing; `ruff --select F` 0 errors.
+  - Independent read-only review (Gemini 4 Hydrogen Medium): no blocker. Confirmed and fixed with regression tests: attribute offsets pointing into the attribute header were not refused by the fast MFT parser. Found while checking the report: large sparse / compressed files were read ahead in one piece.
+  - Real differential backup on a USB hard disk, 109,548 files / 21,431,961,912 bytes, old and new code: same names, sizes, times, modes and SHA-256 for every file. The fast parser and the full parser agreed on all 109,538 ordinary records of that folder and on 42,124 of the `Windows` folder (the rest use the full parser).
+  - VMware, integration-test ISO of commit `f317d2d6` (package files identical to the commit): real NTFS volumes written by ntfs-3g with 512 B / 4 KiB / 64 KiB clusters and with 4 KiB sectors (4 KiB MFT records), including files in up to 175 fragments, compressed, sparse and hard-linked files; full and differential backups with the real `partclone.ntfs`; every restored file matched in content, size and time, also while folders were browsed and a selection was counted on the same partition. The v2.4.1 - v2.4.3 VM checks were run again and passed.
+  - Not covered: FAT and Btrfs speed (unchanged code path), restoring to a slow destination, volumes written by Windows itself other than the real backup above.
 - **Verified (`v2.3.1`, tag `2.7.0-seekzilla-v2.3.1` on `feature/seekable-index`)**:
   - Ubuntu 24.04 Noble Docker (`Python 3.12`): **367 / 367 tests passing**; `ruff` 0 errors; `msgfmt -c` on the zh_Hant catalogue: 641 translated messages.
   - Independent read-only review of the v2.3.1 diff: engine inputs identical to v2.3 on 3,000 random inputs, AST scans for translated strings used in logic, mutation checks (18 of 20 caught; the 2 survivors do not change behaviour). Every should-fix item was fixed.
