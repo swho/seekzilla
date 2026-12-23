@@ -71,7 +71,7 @@ from ..recovery import (
     validate_destination_dir,
 )
 from ..session import PartitionSession, PartitionSessionManager
-from .dialogs import BhashBuildDialog, IndexBuildDialog, RecoveryProgressDialog
+from .dialogs import BhashBuildDialog, IndexBuildDialog, RecoveryProgressDialog, elide_path
 from .plan_cache import PlanCacheKey, RecoveryPlanCache
 from .tree_model import LazyCheckableFsModel
 from .workers import (
@@ -336,7 +336,7 @@ class MainWindow(QMainWindow):
         self._tbl_images.verticalHeader().setVisible(False)
         self._tbl_images.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self._tbl_images.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self._tbl_images.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self._tbl_images.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self._tbl_images.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self._tbl_images.itemSelectionChanged.connect(self._on_image_selected)
         img_layout.addWidget(self._tbl_images)
@@ -360,6 +360,8 @@ class MainWindow(QMainWindow):
         self._timeline_layout.addWidget(QLabel("請先於上方選擇映像備份集"))
         self._timeline_layout.addStretch()
         self._timeline_scroll.setWidget(self._timeline_inner)
+        # 重新排版後捲軸範圍才會更新，此時再捲到目前時間點
+        self._timeline_scroll.horizontalScrollBar().rangeChanged.connect(self._show_current_timeline_button)
         tl_outer.addWidget(self._timeline_scroll)
         left_split.addWidget(self._timeline_box)
 
@@ -426,6 +428,7 @@ class MainWindow(QMainWindow):
 
         tree_hdr = QHBoxLayout()
         self._lbl_active_part = QLabel("尚未開啟磁區 — 請於左側選擇可瀏覽磁區並點選「開啟瀏覽」")
+        self._lbl_active_part.setWordWrap(True)  # 長備份名稱換行，不可把視窗撐到螢幕外
         tree_hdr.addWidget(self._lbl_active_part, stretch=1)
         self._btn_check_all = QPushButton("全選頂層")
         self._btn_check_all.setEnabled(False)
@@ -456,6 +459,7 @@ class MainWindow(QMainWindow):
 
         sel_row = QHBoxLayout()
         self._lbl_selection = QLabel("已勾選：0 個檔案（0 B）")
+        self._lbl_selection.setWordWrap(True)
         sel_row.addWidget(self._lbl_selection, stretch=1)
         self._btn_cancel_calc = QPushButton("停止計算")
         self._btn_cancel_calc.setVisible(False)
@@ -483,7 +487,7 @@ class MainWindow(QMainWindow):
         opts_row1.addWidget(QLabel("路徑模式："))
         self._combo_path_mode = QComboBox()
         self._combo_path_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self._combo_path_mode.setMinimumContentsLength(26)
+        self._combo_path_mode.setMinimumContentsLength(34)
         self._combo_path_mode.addItem("保留自磁區根目錄完整相對路徑（預設）", PathMode.FULL_RELATIVE)
         self._combo_path_mode.addItem("僅保留勾選項目本身名稱", PathMode.SELECTED_NAME_ONLY)
         self._combo_path_mode.currentIndexChanged.connect(self._on_path_mode_changed)
@@ -872,6 +876,14 @@ class MainWindow(QMainWindow):
         for bus, _keys in self._timeline_buses:
             bus.update()
 
+    def _show_current_timeline_button(self, *_scroll_range: int) -> None:
+        """將目前時間點捲入可視範圍（字體放大後，時間軸一次能顯示的時間點較少）。"""
+        if self._current_image is None:
+            return
+        btn = self._timeline_buttons.get(os.path.realpath(os.fspath(self._current_image.path)))
+        if btn is not None:
+            self._timeline_scroll.ensureWidgetVisible(btn, 12, 0)
+
     def _update_browser_timeline_styles(self) -> None:
         cur_real = os.path.realpath(os.fspath(self._current_image.path)) if self._current_image else ""
         base_real = ""
@@ -908,6 +920,7 @@ class MainWindow(QMainWindow):
     def _select_timeline_image(self, img: RescuezillaImage) -> None:
         self._current_image = img
         self._update_browser_timeline_styles()
+        QTimer.singleShot(0, self._show_current_timeline_button)
         self._populate_partitions_table()
         kind = "差異" if img.is_diff else "完整"
         self.statusBar().showMessage(f"已切換時間點：{img.name}（{kind} · {img.created_at}）")
@@ -1770,7 +1783,9 @@ class MainWindow(QMainWindow):
             last_prog = state[4] if state is not None else None
             if adopted and last_prog is not None:
                 p_cnt, p_bts, p_cur = last_prog
-                scan_dlg.setText(f"正在接手進行中的掃描：{p_cnt:,} 個檔案（{format_bytes(p_bts)}）\n{p_cur}")
+                scan_dlg.setText(
+                    f"正在接手進行中的掃描：{p_cnt:,} 個檔案（{format_bytes(p_bts)}）\n{elide_path(p_cur, 480)}"
+                )
             elif adopted:
                 scan_dlg.setText("正在接手進行中的掃描...")
             else:
@@ -1779,7 +1794,7 @@ class MainWindow(QMainWindow):
 
             scan_worker.progress.connect(
                 lambda cnt, bts, cur: scan_dlg.setText(
-                    f"正在掃描：{cnt:,} 個檔案（{format_bytes(bts)}）\n{cur}"
+                    f"正在掃描：{cnt:,} 個檔案（{format_bytes(bts)}）\n{elide_path(cur, 480)}"
                 )
             )
 
@@ -1900,6 +1915,7 @@ class MainWindow(QMainWindow):
             )
 
     def closeEvent(self, event) -> None:
+        self._timeline_buttons.clear()  # 關閉後不再捲動時間軸
         self._save_settings()
         # 先取消並等待所有背景 worker（容量預估、掃描、開啟磁區）結束，再安全關閉所有 session
         self._cancel_selection_calc(wait_all=True)

@@ -223,7 +223,8 @@ class OpenPartitionWorker(QThread):
 
 
 class SelectionScanWorker(QThread):
-    progress = pyqtSignal(int, int, str)  # (file_count, total_bytes, current_rel)
+    # total_bytes 必須用 object：pyqtSignal 的 int 是 32 位元，超過 2 GiB 會變成錯誤數字
+    progress = pyqtSignal(int, object, str)  # (file_count, total_bytes, current_rel)
     finishedOk = pyqtSignal(object)  # RecoveryPlan
     cancelled = pyqtSignal()
     failed = pyqtSignal(str)

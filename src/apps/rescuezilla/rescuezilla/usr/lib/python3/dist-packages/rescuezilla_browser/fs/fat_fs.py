@@ -12,7 +12,7 @@ from __future__ import annotations
 import struct
 import threading
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Iterator, Optional
 
 from ..partclone import VirtualPartitionDevice
@@ -44,9 +44,10 @@ def _decode_dos_datetime(date_val: int, time_val: int, tenths: int = 0) -> Optio
     minute = (time_val >> 5) & 0x3F
     hour = (time_val >> 11) & 0x1F
     try:
-        dt = datetime(year, month, day, hour, minute, sec, tzinfo=timezone.utc)
-        return dt.timestamp()
-    except ValueError:
+        # FAT stores local wall time without a time zone, so read it in this
+        # process's zone; the browser then shows exactly the stored time.
+        return datetime(year, month, day, hour, minute, sec).timestamp()
+    except (ValueError, OverflowError, OSError):
         return None
 
 

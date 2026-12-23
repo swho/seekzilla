@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QFontMetrics
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -37,6 +38,11 @@ _RECORD_STATUS_LABELS = {
     "error": "失敗",
     "warning": "警告",
 }
+
+
+def elide_path(path: str, width: int) -> str:
+    """將過長路徑縮成一行（省略中間，保留開頭與檔名），避免沒有斷點的長檔名被視窗邊緣切掉。"""
+    return QFontMetrics(QApplication.font()).elidedText(path, Qt.TextElideMode.ElideMiddle, width)
 
 
 def build_recovery_summary_html(report: RecoveryReport) -> str:
@@ -208,7 +214,7 @@ class RecoveryProgressDialog(QDialog):
         layout.addWidget(self._bar_files)
 
         self._lbl_current = QLabel("目前檔案：-")
-        self._lbl_current.setWordWrap(True)
+        self._lbl_current.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self._lbl_current)
 
         self._lbl_metrics = QLabel("速率：-  |  預估剩餘：-")
@@ -266,7 +272,8 @@ class RecoveryProgressDialog(QDialog):
         self._lbl_status.setText(
             f"{state}（{p.files_done} / {p.files_total} 檔，{format_bytes(p.bytes_done)} / {format_bytes(p.bytes_total)}）"
         )
-        self._lbl_current.setText(f"目前檔案：{p.current_file or '-'}")
+        self._lbl_current.setText(elide_path(f"目前檔案：{p.current_file or '-'}", self.minimumWidth() - 40))
+        self._lbl_current.setToolTip(p.current_file or "")
         eta_str = format_duration(p.eta_sec) if p.eta_sec >= 0 else "估算中..."
         self._lbl_metrics.setText(
             f"平均速率：{p.speed_bps / 1e6:.2f} MB/s  |  已耗時：{format_duration(p.elapsed_sec)}  |  預估剩餘：{eta_str}"
