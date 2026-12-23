@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import bisect
 import ctypes
 import errno
 import hashlib
@@ -29,11 +30,12 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
+from itertools import chain
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional, Sequence
 
 from .constants import LOGS_DIR, RECOVERY_COPY_BUFFER_SIZE, format_bytes, format_duration
-from .fs.base import EntryKind, FsNode, VirtualFilesystem
+from .fs.base import EntryKind, FsNode, VirtualFilesystem, memory_budget
 from .stream import CancelledError
 
 # 進度回報節流間隔（秒）：掃描與復原各階段共用
@@ -45,6 +47,13 @@ PREFETCH_MAX_ITEMS = 64
 PREFETCH_MAX_BUFFERED_BYTES = 48 * 1024 * 1024
 # 預讀時若來源實際吐出的位元組遠超權威大小，立即停止讀取並判定失敗（防止損毀來源撐爆記憶體）
 PREFETCH_OVERREAD_LIMIT_BYTES = PREFETCH_SMALL_FILE_MAX_BYTES + RECOVERY_COPY_BUFFER_SIZE
+
+# 來源循序預讀：每批先收集這麼多壓縮資料再依磁碟位置讀取；最多保留幾批、最多領先寫入端多少檔案內容
+READAHEAD_BATCH_BYTES = 64 * 1024 * 1024
+READAHEAD_MAX_BATCHES = 4
+READAHEAD_LEAD_BYTES = 256 * 1024 * 1024
+READAHEAD_MERGE_GAP_BYTES = 1024 * 1024
+READAHEAD_IO_BYTES = 4 * 1024 * 1024
 
 # 復原階段名稱
 PHASE_MKDIR = "mkdir"
@@ -364,6 +373,12 @@ def _compute_dest_rel(node: FsNode, anchor_rel: str, anchor_name: str, path_mode
     return node.name
 
 
+def _release_prepared(fs: VirtualFilesystem) -> None:
+    release = getattr(fs, "release_prepared", None)
+    if release is not None:
+        release()
+
+
 def scan_recovery_selection(
     fs: VirtualFilesystem,
     selection: SelectionSpec,
@@ -377,6 +392,15 @@ def scan_recovery_selection(
     excluded = selection.excluded_rel_paths
     visited_inodes: set[object] = set()
     seen_source_files: set[str] = set()
+    def _check_cancel(_done: int = 0) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise CancelledError("已取消掃描")
+
+    # 先逐層列出所有目錄，讓後端可依磁碟順序批次讀取（避免傳統硬碟來回尋軌）；
+    # 計畫仍由下方 _visit() 以原本的順序與規則建立，只是直接取用這裡的結果。
+    listings: dict[object, tuple[str, list[FsNode] | Exception]] = {}
+    found_files = 0
+    found_bytes = 0
     last_emit_ts = 0.0
 
     def _maybe_emit(cur_rel: str) -> None:
@@ -388,11 +412,44 @@ def scan_recovery_selection(
         if last_emit_ts and (now - last_emit_ts) < PROGRESS_THROTTLE_SEC:
             return
         last_emit_ts = now
-        progress_cb(len(plan.files), plan.total_bytes, cur_rel)
+        progress_cb(found_files, found_bytes, cur_rel)
+
+    def _collect_listings() -> None:
+        nonlocal found_files, found_bytes
+        level = [n for n in selection.selected_nodes if n.kind == EntryKind.DIR]
+        while level:
+            todo: dict[object, FsNode] = {}
+            for node in level:
+                if node.inode_key not in listings and not (node.rel_path and _is_excluded(node.rel_path, excluded)):
+                    todo.setdefault(node.inode_key, node)
+            level = []
+            prepare = getattr(fs, "prepare_dirs", None)
+            if prepare is not None and len(todo) > 1:
+                try:
+                    prepare(list(todo.values()), _check_cancel)
+                except CancelledError:
+                    raise
+                except Exception:
+                    pass  # 僅為加速；list_dir() 會逐一照原方式讀取
+            for key, node in todo.items():
+                _check_cancel()
+                try:
+                    children = fs.list_dir(node)
+                except Exception as exc:
+                    listings[key] = (node.rel_path, exc)
+                    continue
+                listings[key] = (node.rel_path, children)
+                for child in children:
+                    if child.kind == EntryKind.DIR:
+                        level.append(child)
+                    elif child.kind == EntryKind.FILE and not _is_excluded(child.rel_path, excluded):
+                        found_files += 1
+                        found_bytes += max(0, child.size)
+                        _maybe_emit(child.rel_path)
+                _maybe_emit(node.rel_path)
 
     def _visit(node: FsNode, anchor_rel: str, anchor_name: str) -> None:
-        if cancel_event is not None and cancel_event.is_set():
-            raise CancelledError("已取消掃描")
+        _check_cancel()
         if node.rel_path and _is_excluded(node.rel_path, excluded):
             return
 
@@ -407,12 +464,15 @@ def scan_recovery_selection(
 
             if dest_rel:
                 plan.dirs.append(PlannedItem(node=node, dest_rel_path=dest_rel))
-            _maybe_emit(node.rel_path)
 
-            try:
-                children = fs.list_dir(node)
-            except Exception as exc:
-                plan.scan_errors.append((node.rel_path or "/", f"列出目錄失敗：{exc}"))
+            listed_path, children = listings.pop(node.inode_key, ("", None))
+            if children is None or listed_path != node.rel_path:
+                try:
+                    children = fs.list_dir(node)
+                except Exception as exc:
+                    children = exc
+            if isinstance(children, Exception):
+                plan.scan_errors.append((node.rel_path or "/", f"列出目錄失敗：{children}"))
                 return
 
             for child in children:
@@ -426,7 +486,6 @@ def scan_recovery_selection(
             seen_source_files.add(node.rel_path)
             plan.files.append(PlannedItem(node=node, dest_rel_path=dest_rel))
             plan.total_bytes += max(0, node.size)
-            _maybe_emit(node.rel_path)
 
         elif node.kind == EntryKind.SYMLINK:
             if fs.supports_posix_metadata and node.link_target is not None:
@@ -443,8 +502,12 @@ def scan_recovery_selection(
             reason = node.note or "特殊檔案（FIFO / Socket / 裝置檔 / 雲端佔位符，已略過）"
             plan.skipped_specials.append((node, reason))
 
-    for top in selection.selected_nodes:
-        _visit(top, top.rel_path, top.name)
+    try:
+        _collect_listings()
+        for top in selection.selected_nodes:
+            _visit(top, top.rel_path, top.name)
+    finally:
+        _release_prepared(fs)
 
     if progress_cb is not None:
         progress_cb(len(plan.files), plan.total_bytes, "")
@@ -469,18 +532,26 @@ def sort_planned_files(
     cancel_event: Optional[threading.Event] = None,
     pause_event: Optional[threading.Event] = None,
     paused_cb: Optional[Callable[[int, int, str], None]] = None,
+    side_reads: Optional[dict[int, list[tuple[int, int]]]] = None,
 ) -> list[PlannedItem]:
     """依實體磁區偏移量排序；若無實體偏移（例如 resident/inline 檔案）退回 (parent_dir, inode_key)。
 
     取得實體偏移可能需逐筆讀取 $MFT（大量檔案時耗時數十秒），因此逐筆檢查 cancel_event / pause_event
     並以 progress_cb(done, total, rel_path) 節流回報進度；進入暫停前先呼叫 paused_cb(done, total, rel_path)。
     取消時拋出 CancelledError。
+
+    side_reads：若提供，分散在多處的檔案改排在其最後一個片段的位置，並填入
+    {結果中的索引: [讀該檔案之前應先保留的片段 (位移, 長度)]}。
     """
     if not by_physical_offset:
         return list(items)
 
+    late: dict[object, tuple[int, list[tuple[int, int]]]] = {}
+
     def _sort_key(item: PlannedItem) -> tuple:
         off = item.node.physical_offset
+        if late and item.node.inode_key in late:
+            off = late[item.node.inode_key][0]
         if off is None and fs is not None:
             try:
                 off = fs.get_physical_offset(item.node)
@@ -494,21 +565,44 @@ def sort_planned_files(
     total = len(items)
     keyed: list[tuple[tuple, PlannedItem]] = []
     last_emit_ts = 0.0
-    for done, item in enumerate(items, start=1):
+    prepared = 0
+
+    def _step(done: int, rel_path: str = "") -> None:
+        nonlocal last_emit_ts
         if pause_event is not None and pause_event.is_set():
             if paused_cb is not None:
-                paused_cb(done - 1, total, item.node.rel_path)
+                paused_cb(max(prepared, done - 1), total, rel_path)
             _wait_if_paused(pause_event, cancel_event)
         if cancel_event is not None and cancel_event.is_set():
             raise CancelledError("使用者已取消復原")
-        keyed.append((_sort_key(item), item))
-        if progress_cb is not None:
+        if progress_cb is not None and done:
             now = time.monotonic()
             if not last_emit_ts or (now - last_emit_ts) >= PROGRESS_THROTTLE_SEC:
                 last_emit_ts = now
-                progress_cb(done, total, item.node.rel_path)
+                progress_cb(max(prepared, done), total, rel_path)
+
+    # 依 $MFT 順序一次載入所有檔案的位置，避免逐檔來回讀取同一段映像
+    prepare = getattr(fs, "prepare_files", None)
+    if prepare is not None and total:
+        try:
+            nodes = [item.node for item in items]
+            prepare(nodes, _step)
+            prepared = total
+            if side_reads is not None:
+                late = fs.plan_side_reads(nodes)
+        except CancelledError:
+            raise
+        except Exception:
+            pass  # 僅為加速；下方仍會逐檔照原方式讀取
+    for done, item in enumerate(items, start=1):
+        _step(done, item.node.rel_path)
+        keyed.append((_sort_key(item), item))
     # list.sort 為穩定排序：鍵值相同時維持原始順序（與舊版 sorted(items, key=...) 完全一致）
     keyed.sort(key=lambda kv: kv[0])
+    if side_reads is not None and late:
+        offsets = [key[1] if key[0] == 0 else float("inf") for key, _item in keyed]
+        for off, length in sorted(ext for _last, early in late.values() for ext in early):
+            side_reads.setdefault(bisect.bisect_left(offsets, off), []).append((off, length))
     if progress_cb is not None:
         progress_cb(total, total, "")
     return [item for _key, item in keyed]
@@ -688,6 +782,183 @@ class _PrefetchedFile:
             raise self.read_error
 
 
+class _SourceReadAhead:
+    """在讀取執行緒之前，先依磁碟順序把接下來要用到的壓縮資料讀進系統的檔案快取。
+
+    完全是提示性質：這裡讀到的內容直接丟棄，實際復原仍由原本的路徑讀取、解壓與驗證。
+    因此預讀失敗、來源位置未知或快取被系統回收，都只會變慢，不會影響復原結果。
+    """
+
+    def __init__(
+        self,
+        fs: VirtualFilesystem,
+        items: Sequence[PlannedItem],
+        *,
+        skip_hint: Optional[Callable[[PlannedItem], bool]] = None,
+        pause_event: Optional[threading.Event] = None,
+        cancel_event: Optional[threading.Event] = None,
+        batch_bytes: Optional[int] = None,
+        lead_bytes: int = READAHEAD_LEAD_BYTES,
+        side_reads: Optional[dict[int, list[tuple[int, int]]]] = None,
+    ) -> None:
+        self._fs = fs
+        self._side_reads = side_reads or {}
+        self._items = items
+        self._skip_hint = skip_hint
+        self._pause_event = pause_event
+        self._cancel_event = cancel_event
+        if batch_bytes is None:
+            batch_bytes = memory_budget(READAHEAD_BATCH_BYTES * READAHEAD_MAX_BATCHES) // READAHEAD_MAX_BATCHES
+        self._batch_bytes = max(1, int(batch_bytes))
+        self._lead_bytes = max(1, int(lead_bytes))
+        self._starts = [0]  # 各檔案在「依序串接的內容」中的起點
+        for item in items:
+            self._starts.append(self._starts[-1] + max(0, item.node.size))
+        self._cond = threading.Condition()
+        self._ready = 0  # 已預讀到的位置
+        self._used = 0  # 讀取端目前的位置
+        self._wanted = 0  # 讀取端正在等待的位置
+        self._unused: deque[int] = deque()  # 已讀好但尚未用完的各批終點
+        self._stop = False
+        self._finished = False
+        self.bytes_read = 0
+        self._fds: dict[str, int] = {}
+        self._thread = threading.Thread(target=self._run, name="rz-recovery-readahead", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        with self._cond:
+            self._stop = True
+            self._cond.notify_all()
+
+    def join(self, timeout: Optional[float] = None) -> None:
+        if self._thread.ident is not None:
+            self._thread.join(timeout)
+
+    # --- 讀取端 ---
+
+    def _is_set(self, event: Optional[threading.Event]) -> bool:
+        return event is not None and event.is_set()
+
+    def _wait_ready(self, pos: int, limit: int) -> None:
+        with self._cond:
+            if pos > self._used:
+                self._used = pos
+                while self._unused and self._unused[0] <= pos:
+                    self._unused.popleft()
+                self._cond.notify_all()
+            target = min(pos + RECOVERY_COPY_BUFFER_SIZE, limit)
+            if target > self._ready:
+                self._wanted = target
+                self._cond.notify_all()
+            while self._ready < target and not (self._finished or self._stop):
+                if self._is_set(self._cancel_event):
+                    raise CancelledError("使用者已取消復原")
+                if self._is_set(self._pause_event):
+                    return
+                self._cond.wait(0.1)
+
+    def wait_index(self, index: int) -> None:
+        self._wait_ready(self._starts[index], self._starts[index + 1])
+
+    def iter_chunks(self, index: int, node: FsNode, chunk_size: int) -> Iterator[bytes]:
+        """等同 fs.iter_file_chunks()，但每次讀取前先等待該段完成預讀。"""
+        pos = self._starts[index]
+        limit = self._starts[index + 1]
+        self._wait_ready(pos, limit)
+        for chunk in self._fs.iter_file_chunks(node, chunk_size):
+            yield chunk
+            pos = min(limit, pos + len(chunk))
+            self._wait_ready(pos, limit)
+
+    # --- 預讀執行緒 ---
+
+    def _wait_turn(self) -> bool:
+        """暫停中或已領先太多時等待；應結束時回傳 False。讀取端正在等待時一律繼續，因此不會互相等待。"""
+        with self._cond:
+            while not (self._stop or self._is_set(self._cancel_event)):
+                if not self._is_set(self._pause_event) and (
+                    self._wanted > self._ready
+                    or (
+                        len(self._unused) < READAHEAD_MAX_BATCHES
+                        and self._ready - self._used <= self._lead_bytes
+                    )
+                ):
+                    return True
+                self._cond.wait(0.1)
+            return False
+
+    def _read_batch(self, ranges: list[tuple[str, int, int]], ready: int) -> bool:
+        """依 (分片, 位移) 順序讀完一批，再宣告到 ready 為止的內容可用。"""
+        ranges.sort()
+        merged: list[list] = []
+        for path, start, end in ranges:
+            if merged and merged[-1][0] == path and start <= merged[-1][2] + READAHEAD_MERGE_GAP_BYTES:
+                merged[-1][2] = max(merged[-1][2], end)
+            else:
+                merged.append([path, start, end])
+        for path, start, end in merged:
+            fd = self._fds.get(path)
+            if fd is None:
+                if len(self._fds) >= 32:
+                    os.close(self._fds.pop(next(iter(self._fds))))
+                fd = self._fds[path] = os.open(path, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
+            while start < end:
+                if not self._wait_turn():
+                    return False
+                got = len(os.pread(fd, min(READAHEAD_IO_BYTES, end - start), start))
+                if got == 0:
+                    break
+                self.bytes_read += got
+                start += got
+        with self._cond:
+            self._ready = max(self._ready, ready)
+            if ready > self._used:
+                self._unused.append(ready)
+            self._cond.notify_all()
+        return True
+
+    def _run(self) -> None:
+        try:
+            batch: list[tuple[str, int, int]] = []
+            pending = 0  # 這一批要讀的壓縮資料量
+            batch_start = 0
+            last_end: dict[str, int] = {}
+            for index, item in enumerate(self._items):
+                pos, limit = self._starts[index], self._starts[index + 1]
+                pieces = None
+                if self._skip_hint is None or not self._skip_hint(item):
+                    pieces = self._fs.get_source_ranges(item.node, RECOVERY_COPY_BUFFER_SIZE)
+                early = [r for ext in self._side_reads.get(index, ()) for r in self._fs.get_extent_ranges(*ext)]
+                for size, ranges in chain(((0, early),), pieces or (), ((limit - pos, ()),)):
+                    pos = min(pos + size, limit)
+                    for path, off, length in ranges:
+                        key, end = os.fspath(path), off + length
+                        prev = last_end.get(key, 0)
+                        if off <= prev and end <= prev and prev - off <= self._batch_bytes:
+                            continue  # 與前一個檔案共用同一段壓縮資料
+                        pending += end - prev if off <= prev < end else length
+                        last_end[key] = end
+                        batch.append((key, off, end))
+                    if pending >= self._batch_bytes or pos - batch_start >= self._lead_bytes:
+                        if not self._wait_turn() or not self._read_batch(batch, pos):
+                            return
+                        batch, pending, batch_start = [], 0, pos
+            if self._wait_turn():
+                self._read_batch(batch, self._starts[-1])
+        except Exception:
+            pass  # 放棄預讀；讀取端會照原方式讀取並回報真正的錯誤
+        finally:
+            for fd in self._fds.values():
+                os.close(fd)
+            self._fds.clear()
+            with self._cond:
+                self._finished = True
+                self._cond.notify_all()
+
+
 class _SmallFilePrefetcher:
     """有記憶體上限的背景小檔案預讀器（producer），寫入端（consumer）依相同順序取用。
 
@@ -710,8 +981,12 @@ class _SmallFilePrefetcher:
         max_items: int = PREFETCH_MAX_ITEMS,
         max_bytes: int = PREFETCH_MAX_BUFFERED_BYTES,
         chunk_size: int = RECOVERY_COPY_BUFFER_SIZE,
+        read_ahead: Optional[_SourceReadAhead] = None,
+        side_reads: Optional[dict[int, list[tuple[int, int]]]] = None,
     ) -> None:
         self._fs = fs
+        self._read_ahead = read_ahead
+        self._side_reads = side_reads or {}
         self._items = items
         self._skip_hint = skip_hint
         self._pause_event = pause_event
@@ -843,7 +1118,10 @@ class _SmallFilePrefetcher:
     def _read_small(self, idx: int, item: PlannedItem, expected: int) -> Optional[_PrefetchedFile]:
         result = _PrefetchedFile(index=idx, direct=False, size_known=True, expected_size=expected)
         try:
-            it = iter(self._fs.iter_file_chunks(item.node, self._chunk_size))
+            if self._read_ahead is not None:
+                it = iter(self._read_ahead.iter_chunks(idx, item.node, self._chunk_size))
+            else:
+                it = iter(self._fs.iter_file_chunks(item.node, self._chunk_size))
         except CancelledError:
             return None
         except Exception as exc:
@@ -884,6 +1162,17 @@ class _SmallFilePrefetcher:
     def _run(self) -> None:
         try:
             for idx, item in enumerate(self._items):
+                for offset, length in self._side_reads.get(idx, ()):
+                    if not self._wait_unpaused():
+                        return
+                    try:
+                        if self._read_ahead is not None:
+                            self._read_ahead.wait_index(idx)
+                        self._fs.keep_extent(offset, length)
+                    except CancelledError:
+                        return
+                    except Exception:
+                        pass  # 復原該檔案時會重新讀取，並回報真正的錯誤
                 if not self._wait_unpaused():
                     return
 
@@ -1057,6 +1346,7 @@ def _execute_recovery_impl(
     files_done = 0
     bytes_done = 0
     last_cb_ts = 0.0
+    t_copy: Optional[float] = None
     tmp_seq = 0
 
     def _emit_progress(
@@ -1077,7 +1367,8 @@ def _execute_recovery_impl(
             return
         last_cb_ts = now
         elapsed = max(now - t_start, 1e-6)
-        speed = bytes_done / elapsed
+        # 速率與剩餘時間只計算實際複製的時間，不含前面的建立資料夾與排序
+        speed = bytes_done / max(now - t_copy, 1e-6) if t_copy is not None else 0.0
         rem = max(0, bytes_total - bytes_done)
         eta = (rem / speed) if speed > 1.0 else -1.0
         progress_cb(
@@ -1164,7 +1455,9 @@ def _execute_recovery_impl(
         _emit_progress(d_item.node.rel_path, phase=PHASE_MKDIR, phase_done=d_idx, phase_total=dirs_total)
 
     ordered_files: list[PlannedItem] = []
+    side_reads: dict[int, list[tuple[int, int]]] = {}
     prefetcher: Optional[_SmallFilePrefetcher] = None
+    read_ahead: Optional[_SourceReadAhead] = None
 
     def _skip_hint(p_item: PlannedItem) -> bool:
         # 僅作為預讀提示：SKIP 策略下目標已存在者多半會被略過，不值得預讀；實際判斷仍由寫入端執行
@@ -1191,17 +1484,31 @@ def _execute_recovery_impl(
             paused_cb=lambda done, total, cur: _emit_progress(
                 cur, paused=True, force=True, phase=PHASE_SORT, phase_done=done, phase_total=total
             ),
+            side_reads=side_reads,
         )
 
         # 3. 逐檔複製（背景預讀小檔案與寫入重疊）
+        t_copy = time.monotonic()
         _emit_progress("", force=True, phase=PHASE_COPY)
         if ordered_files:
+            if type(fs).get_source_ranges is not VirtualFilesystem.get_source_ranges:
+                read_ahead = _SourceReadAhead(
+                    fs,
+                    ordered_files,
+                    skip_hint=_skip_hint,
+                    pause_event=pause_event,
+                    cancel_event=cancel_event,
+                    side_reads=side_reads,
+                )
+                read_ahead.start()
             prefetcher = _SmallFilePrefetcher(
                 fs,
                 ordered_files,
                 skip_hint=_skip_hint,
                 pause_event=pause_event,
                 cancel_event=cancel_event,
+                read_ahead=read_ahead,
+                side_reads=side_reads,
             )
             prefetcher.start()
 
@@ -1308,7 +1615,11 @@ def _execute_recovery_impl(
                 if pre is not None and not pre.direct:
                     chunk_source: Iterable[bytes] = pre.replay()
                 else:
-                    chunk_source = fs.iter_file_chunks(item.node, RECOVERY_COPY_BUFFER_SIZE)
+                    chunk_source = (
+                        read_ahead.iter_chunks(f_idx, item.node, RECOVERY_COPY_BUFFER_SIZE)
+                        if read_ahead is not None
+                        else fs.iter_file_chunks(item.node, RECOVERY_COPY_BUFFER_SIZE)
+                    )
                 with out_f:
                     for chunk in chunk_source:
                         if pause_event is not None and pause_event.is_set():
@@ -1395,9 +1706,13 @@ def _execute_recovery_impl(
                         pass
 
         # 背景預讀器於複製階段結束即停止（後續階段不再讀取來源）
+        if read_ahead is not None:
+            read_ahead.stop()
         if prefetcher is not None:
             prefetcher.stop()
             prefetcher.join()
+        if read_ahead is not None:
+            read_ahead.join()
 
         # 4. 復原 POSIX symlink（僅 Btrfs，絕不跟隨目標；不使用 verified_dirs 快取，逐層重新檢查）
         if not report.cancelled and fs.supports_posix_metadata:
@@ -1519,9 +1834,14 @@ def _execute_recovery_impl(
         report.cancelled = True
     finally:
         # 保證背景預讀執行緒在任何情況（正常、取消、例外）下都被停止並 join
+        if read_ahead is not None:
+            read_ahead.stop()
         if prefetcher is not None:
             prefetcher.stop()
             prefetcher.join()
+        if read_ahead is not None:
+            read_ahead.join()
+        _release_prepared(fs)
 
     # 6. 回報完成前強制將目的檔案系統緩衝刷入磁碟，若發生 writeback 錯誤必記錄失敗；
     #    syncfs 於背景執行緒進行，等待期間可即時取消（核心仍會於背景完成寫回）

@@ -7,9 +7,24 @@ import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional, Sequence
 
 from ..partclone import VirtualPartitionDevice
+
+
+PAGE_SIZE = 4096
+
+
+def memory_budget(limit: int) -> int:
+    """最多使用目前可用記憶體的八分之一（救援光碟可能在記憶體很少的電腦上執行）。"""
+    try:
+        with open("/proc/meminfo", encoding="ascii") as fh:
+            for line in fh:
+                if line.startswith("MemAvailable:"):
+                    return min(limit, int(line.split()[1]) * 1024 // 8)
+    except (OSError, ValueError, IndexError):
+        pass
+    return min(limit, 128 * 1024 * 1024)
 
 
 class EntryKind(Enum):
@@ -59,6 +74,8 @@ class DeviceFileAdapter(io.RawIOBase):
         self._device = device
         self._pos = 0
         self._lock = threading.Lock()
+        # 預先載入的中繼資料頁（4 KiB 對齊的裝置位移 -> 內容）；僅含 device.read() 讀出的原樣資料
+        self.pages: dict[int, bytes] = {}
 
     def readable(self) -> bool:
         return True
@@ -88,13 +105,28 @@ class DeviceFileAdapter(io.RawIOBase):
         with self._lock:
             return self._pos
 
+    def _read_pages(self, pos: int, want: int) -> Optional[bytes]:
+        """範圍完全落在預先載入的頁內時直接回傳，否則回傳 None（改由裝置讀取）。"""
+        pages = self.pages
+        first = pos - pos % PAGE_SIZE
+        parts = []
+        for off in range(first, pos + want, PAGE_SIZE):
+            page = pages.get(off)
+            if page is None:
+                return None
+            parts.append(page)
+        blob = parts[0] if len(parts) == 1 else b"".join(parts)
+        return blob[pos - first : pos - first + want]
+
     def readinto(self, b: bytearray | memoryview) -> int:
         mv = memoryview(b).cast("B")
         with self._lock:
             if self._pos >= self._device.device_size or len(mv) == 0:
                 return 0
             want = min(len(mv), self._device.device_size - self._pos)
-            data = self._device.read(self._pos, want)
+            data = self._read_pages(self._pos, want) if self.pages else None
+            if data is None:
+                data = self._device.read(self._pos, want)
             n = len(data)
             mv[:n] = data
             self._pos += n
@@ -136,6 +168,33 @@ class VirtualFilesystem(ABC):
         if not node.is_regular_file:
             return None
         return node.size
+
+    # --- 批次加速提示（選用）---
+    # 以下方法只改變「何時、以什麼順序讀取」，不改變任何讀取結果；預設實作不做任何事。
+
+    def prepare_dirs(self, nodes: Sequence[FsNode], step_cb: Optional[Callable[[int], None]] = None) -> None:
+        """即將逐一 list_dir() 的目錄：依磁碟順序批次載入其中繼資料。step_cb 可拋出例外以取消。"""
+
+    def prepare_files(self, nodes: Sequence[FsNode], step_cb: Optional[Callable[[int], None]] = None) -> None:
+        """即將復原的檔案：依磁碟順序批次載入其中繼資料。step_cb(已處理數) 可拋出例外以取消。"""
+
+    def release_prepared(self) -> None:
+        """釋放 prepare_dirs()／prepare_files() 暫存的資料。"""
+
+    def plan_side_reads(self, nodes: Sequence[FsNode]) -> dict[Any, tuple[int, list[tuple[int, int]]]]:
+        """分散在多處的檔案：inode_key -> (應在讀到哪個位移時復原, 需提前保留的其他片段 [(位移, 長度)])。"""
+        return {}
+
+    def keep_extent(self, offset: int, length: int) -> None:
+        """讀取並保留 plan_side_reads() 指定的片段，供之後的 iter_file_chunks() 取用一次。"""
+
+    def get_extent_ranges(self, offset: int, length: int) -> list:
+        """單一片段在來源映像分片中的範圍 [(路徑, 位移, 長度)]。"""
+        return []
+
+    def get_source_ranges(self, node: FsNode, max_piece: int) -> Optional[Iterator[tuple[int, list]]]:
+        """依序產生 (檔案內位元組數, [(來源映像分片路徑, 位移, 長度), ...])，供循序預讀；未知時回傳 None。"""
+        return None
 
     def close(self) -> None:
         pass

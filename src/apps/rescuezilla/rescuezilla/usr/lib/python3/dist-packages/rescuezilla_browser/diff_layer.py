@@ -1116,6 +1116,14 @@ class LayeredPartitionDevice:
         return self._base_device
 
     @property
+    def exact_reads(self) -> bool:
+        return self.base_device.exact_reads
+
+    @exact_reads.setter
+    def exact_reads(self, value: bool) -> None:
+        self.base_device.exact_reads = value
+
+    @property
     def base_stream(self) -> RandomAccessStream:
         return self._base_stream
 
@@ -1153,6 +1161,28 @@ class LayeredPartitionDevice:
 
     def read_at(self, offset: int, length: int) -> bytes:
         return self.read(offset, length)
+
+    def source_ranges(self, offset: int, length: int) -> Optional[list]:
+        """read(offset, length) 會用到的 Base／差異資料分片範圍（供循序預讀）；無法預知時回傳 None。"""
+        end = min(offset + length, self.data_limit_bytes)
+        if offset < 0 or offset >= end:
+            return []
+        out: list = []
+        bpc = self.blocks_per_chunk
+        base = self.base_device
+        for c in range(offset // self._chunk_bytes, (end - 1) // self._chunk_bytes + 1):
+            if chunk_bit_is_set(self._delta_bitmap, c):
+                loc = self._meta.find_chunk(c)
+                part = self._delta_stream.source_ranges(*loc) if loc is not None else []
+            else:
+                # 首次觸及的未變更 chunk 會整塊讀取以核對 SHA-256
+                b_start = c * bpc
+                b_end = min(self.totalblock, b_start + bpc)
+                part = base.source_ranges_for_ranks(base.bitmap.rank(b_start), base.bitmap.rank(b_end))
+            if part is None:
+                return None
+            out.extend(part)
+        return out
 
     def _fill_chunk(
         self,

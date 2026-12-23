@@ -51,7 +51,6 @@ def default_source_dir() -> str:
     """回傳第一個存在的預設映像來源資料夾，適配 Live USB 與本機桌面環境。"""
     candidates = [
         os.environ.get("RZ_BROWSER_SOURCE_DIR", "").strip(),
-        "/run/media/swho/1bca59b2-b11f-4356-b85b-32cb385a0408",
         "/mnt/backup",
         "/media/ubuntu",
         "/mnt",

@@ -175,6 +175,12 @@ In full compliance with the upstream **GNU General Public License v3.0 or later
    - **Window size**: opening a partition of a differential backup put a long one-line caption in the main window and widened it to 1355 logical pixels, past the edge of a 1920-wide laptop panel at the v2.4.2 text size (and of a 1280x800 screen before that). The caption and the selection summary now wrap. Long file names in the scan and recovery progress windows are shortened in the middle (full path in the tooltip). The path-mode selector and the "source disk" column are no longer cut off, and the timeline scrolls to the selected backup.
    - **FAT file times**: FAT stores local wall time, but the Browser read it as UTC. After v2.4.2 set the application's time zone, FAT times were shown, and restored, hours off. They are now read in the local zone. NTFS and Btrfs store UTC and were not affected.
    - **Scan progress**: the running total shown while selected files are counted was wrong above 2 GiB (32-bit signal argument); the final total was correct.
+16. **v2.4.4 Faster selective recovery from hard disks (2026-12-23, tag `2.7.0-seekzilla-v2.4.4`)** (`rescuezilla_browser` only). Only the order of reads changes; every CRC32 / SHA-256 / size check stays as it was:
+   - **NTFS scan**: folders are listed level by level, with the MFT records and index clusters of one level read in disk order. **NTFS sort**: the MFT records of all selected files are read in one pass; a strict parser (`parse_plain_file`) handles ordinary records and leaves anything special or damaged to the previous dissect-based path.
+   - **Copy (all file systems that know their source ranges; NTFS today)**: a thread (`_SourceReadAhead`) reads the compressed data that will be needed next into the page cache in disk order, as a hint only. Files in several fragments are restored where the disk passes their last fragment; the earlier fragments are kept in memory (at most 512 MiB and 1/8 of the free memory).
+   - **Speed and remaining time** in the progress window are measured from the start of the copy phase.
+   - Measured on a real differential backup on a USB hard disk, cold cache, 109,548 files / 21.4 GB to an NVMe drive: scan 59 s -> 47 s, recovery 335 s -> 171 s; both results are identical file by file (SHA-256, size, mode, time). FAT and Btrfs still use the previous read order.
+   - The built-in default source folder no longer contains a path of the development machine.
 
 ## Current Verification Status
 

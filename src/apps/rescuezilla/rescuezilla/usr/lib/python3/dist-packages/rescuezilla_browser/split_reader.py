@@ -150,6 +150,18 @@ class SplitFileReader:
             want = min(int(size), self._total_size - offset)
             return self._read_range_locked(offset, want)
 
+    def locate(self, offset: int, size: int) -> list[tuple[Path, int, int]]:
+        """將串接後的範圍換算為各分片內的 [(路徑, 分片內位移, 長度)]（不讀取任何資料）。"""
+        out: list[tuple[Path, int, int]] = []
+        pos = max(0, offset)
+        end = min(offset + size, self._total_size)
+        while pos < end:
+            idx = bisect.bisect_right(self._offsets, pos) - 1
+            take = min(end, self._offsets[idx + 1]) - pos
+            out.append((self._paths[idx], pos - self._offsets[idx], take))
+            pos += take
+        return out
+
     def _read_range_locked(self, start_pos: int, want: int) -> bytes:
         chunks: list[bytes] = []
         collected = 0

@@ -413,6 +413,8 @@ class VirtualPartitionDevice:
         self._stream = stream
         self._cache_max_bytes = max(4 * 1024 * 1024, int(cache_max_bytes))
         self._readahead_groups = max(0, int(readahead_groups))
+        # True：呼叫端已知道接下來要讀哪裡（批次復原），不再自行猜測多讀後面的群組
+        self.exact_reads = False
         self._verify_data_crc = verify_data_crc
         self._cache_lock = threading.Lock()
         self._closed = False
@@ -627,6 +629,7 @@ class VirtualPartitionDevice:
             if (
                 self._group_aligned_to_bpc
                 and self._readahead_groups > 0
+                and not self.exact_reads
                 and self._seq_streak >= 1
             ):
                 # 偵測到連續群組讀取時一次預讀多個群組，但不覆蓋已在快取中的群組
@@ -711,6 +714,26 @@ class VirtualPartitionDevice:
     def read_at(self, offset: int, length: int) -> bytes:
         """`read()` 的別名（與 LayeredPartitionDevice 介面一致）。"""
         return self.read(offset, length)
+
+    def source_ranges(self, offset: int, length: int) -> Optional[list]:
+        """read(offset, length) 會用到的來源分片範圍（供循序預讀）；無法預知時回傳 None。"""
+        end = min(offset + length, self.data_limit_bytes)
+        if offset < 0 or offset >= end:
+            return []
+        bs = self.block_size
+        return self.source_ranges_for_ranks(
+            self.bitmap.rank(offset // bs), self.bitmap.rank((end + bs - 1) // bs)
+        )
+
+    def source_ranges_for_ranks(self, first: int, last: int) -> Optional[list]:
+        """第 first..last-1 個已使用區塊（含所屬校驗群組）在來源分片中的範圍。"""
+        if first >= last:
+            return []
+        gb = self._group_blocks
+        g_first = first // gb * gb
+        g_last = min(self.used_blocks, (last + gb - 1) // gb * gb)
+        start = self.stream_offset_for_rank(g_first)
+        return self._stream.source_ranges(start, self.stream_offset_for_rank(g_last) - start)
 
     def read_used_blocks(
         self, first_rank: int, count: int, *, verify_crc: Optional[bool] = None

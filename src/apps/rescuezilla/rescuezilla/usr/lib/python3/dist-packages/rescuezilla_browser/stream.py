@@ -94,6 +94,10 @@ class RandomAccessStream(ABC):
     def read_at(self, offset: int, size: int) -> bytes:
         """從解壓後的位移 offset 讀取最多 size 位元組。"""
 
+    def source_ranges(self, offset: int, size: int) -> Optional[list[tuple[Path, int, int]]]:
+        """read_at(offset, size) 會用到的來源分片範圍 [(路徑, 位移, 長度)]；無法預知時回傳 None。"""
+        return None
+
     @abstractmethod
     def load_index(self, index_path: Path) -> None:
         """載入既有索引以啟用快速隨機存取。"""
@@ -137,6 +141,9 @@ class RawUncompressedStream(RandomAccessStream):
                 raise ValueError("串流已關閉")
             self._reader.seek(offset, os.SEEK_SET)
             return self._reader.read(size)
+
+    def source_ranges(self, offset: int, size: int) -> Optional[list[tuple[Path, int, int]]]:
+        return self._reader.locate(offset, size)
 
     def load_index(self, index_path: Path) -> None:
         # 未壓縮串流原生即支援 O(1) 隨機存取
@@ -756,6 +763,16 @@ class SeekableFrameStream(RandomAccessStream):
         if len(chunks) == 1:
             return chunks[0]
         return b"".join(chunks)
+
+    def source_ranges(self, offset: int, size: int) -> Optional[list[tuple[Path, int, int]]]:
+        idx = self._idx
+        if offset < 0 or size <= 0 or offset >= idx.total_uncompressed or idx.frame_count == 0:
+            return []
+        end = min(offset + size, idx.total_uncompressed)
+        first = max(0, bisect.bisect_right(idx.decomp_offsets, offset, 0, idx.frame_count) - 1)
+        last = max(first, bisect.bisect_right(idx.decomp_offsets, end - 1, 0, idx.frame_count) - 1)
+        c_start = idx.comp_offsets[first]
+        return self._reader.locate(c_start, idx.comp_offsets[last + 1] - c_start)
 
     def load_index(self, index_path: Path) -> None:
         pass
