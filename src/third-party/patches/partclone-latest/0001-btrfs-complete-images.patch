@@ -1,0 +1,367 @@
+SeekZilla v2.4.5: complete Btrfs images
+
+Applies to partclone 0.3.47 (a1b415a). Only src/btrfsclone.c is changed, so the images of all other file systems stay
+identical and differential backups on existing base images keep working.
+
+1. Interior nodes of the Btrfs trees were marked with an uninitialised length and mostly dropped. On larger trees whole
+   folders were missing after a restore, while backup, image check and restore all reported success.
+   From partclone 0.3.49 (c5d2d5c, d7b7fe1, fcbeab2, a5edc33) by Thomas Tsai and contributors, GPL-2.0-or-later.
+2. Changes to that code made for SeekZilla (not in partclone 0.3.56):
+   - File extents are marked with their exact length. The upstream version marks the rest of the chunk as well, so free
+     space was saved too.
+   - METADATA_ITEM keys are marked with the node size (their key offset is the tree level, not a length), so that the
+     extent tree is a second, independent source for every tree block.
+   - The tree log is saved. Without it, a file system that was not cleanly unmounted could not be mounted after a restore.
+   - Freed blocks of a subvolume that is being deleted do not count as read errors.
+   - Every tree block is marked once per visit, and a tree block with the wrong level is reported and not followed.
+
+diff --git a/src/btrfsclone.c b/src/btrfsclone.c
+index 77a0f35..2c50986 100644
+--- a/src/btrfsclone.c
++++ b/src/btrfsclone.c
+@@ -43,6 +43,12 @@ int block_size = 0;
+ uint64_t dev_size = 0;
+ unsigned long long total_block = 0;
+ 
++/// number of tree blocks that could not be read while building the bitmap;
++/// any non-zero value means the resulting image could silently miss data, so
++/// read_bitmap() aborts at the end (unless --force is used, which the rescue
++/// option of Rescuezilla sets) instead of producing an incomplete image.
++static unsigned long unreadable_tree_blocks = 0;
++
+ ///set useb block
+ static void set_bitmap(unsigned long* bitmap, uint64_t pos, uint64_t length){
+     uint64_t block;
+@@ -153,25 +159,47 @@ static void dump_file_extent_item(unsigned long* bitmap, struct extent_buffer *e
+ 				   int slot,
+ 				   struct btrfs_file_extent_item *fi)
+ {
+-	int extent_type = btrfs_file_extent_type(eb, fi);
+-
++	int extent_type;
++	/* file extent disk_bytenr is a *logical* address; it must be mapped
++	 * through the chunk tree to physical device offsets (and all mirrors)
++	 * via check_extent_bitmap(). Marking the logical address directly is
++	 * only correct when logical == physical, which is not guaranteed.
++	 * Type 1 marks exactly the extent; type 0 would keep the length
++	 * btrfs_map_block() returns, which for a single-profile chunk is all
++	 * the rest of the chunk, i.e. its free space as well. */
++	u64 len;
++
++	/* Read the type first: inline extents have a variable, smaller header
++	 * and their data can end exactly at the node boundary, so the fixed
++	 * disk_* members must not be touched for them (the accessor bounds
++	 * check warns on reads past the end of the node). */
++	extent_type = btrfs_file_extent_type(eb, fi);
+ 	if (extent_type == BTRFS_FILE_EXTENT_INLINE) {
+ 	    return;
+ 	}
+ 
++	/* Regular/preallocated items have a fixed size; guard against
++	 * truncated items so member reads never cross the node boundary. */
++	if (btrfs_item_size(eb, slot) < sizeof(struct btrfs_file_extent_item))
++	    return;
++
++	/* a hole (written without the NO_HOLES feature) has no extent */
++	if (btrfs_file_extent_disk_bytenr(eb, fi) == 0)
++	    return;
++
++	len = (u64)btrfs_file_extent_disk_num_bytes(eb, fi);
++
+ 	if (extent_type == BTRFS_FILE_EXTENT_PREALLOC) {
+-		log_mesg(3, 0, 0, fs_opt.debug, "%s: DUMP: prealloc data disk byte %llu nr %llu\n", __FILE__, 
++		log_mesg(3, 0, 0, fs_opt.debug, "%s: DUMP: prealloc data disk byte %llu nr %llu\n", __FILE__,
+ 		  (unsigned long long)btrfs_file_extent_disk_bytenr(eb, fi),
+ 		  (unsigned long long)btrfs_file_extent_disk_num_bytes(eb, fi));
+-		set_bitmap(bitmap, (unsigned long long)btrfs_file_extent_disk_bytenr(eb, fi), 
+-		                   (unsigned long long)btrfs_file_extent_disk_num_bytes(eb, fi) );
++		check_extent_bitmap(bitmap, (u64)btrfs_file_extent_disk_bytenr(eb, fi), &len, 1);
+ 		return;
+ 	}
+ 	log_mesg(3, 0, 0, fs_opt.debug, "DUMP: extent data disk byte %llu nr %llu\n",
+ 		(unsigned long long)btrfs_file_extent_disk_bytenr(eb, fi),
+ 		(unsigned long long)btrfs_file_extent_disk_num_bytes(eb, fi));
+-		set_bitmap(bitmap, (unsigned long long)btrfs_file_extent_disk_bytenr(eb, fi), 
+-		                   (unsigned long long)btrfs_file_extent_disk_num_bytes(eb, fi) );
++	check_extent_bitmap(bitmap, (u64)btrfs_file_extent_disk_bytenr(eb, fi), &len, 1);
+ }
+ 
+ int csum_bitmap(unsigned long* bitmap, struct btrfs_root *root){
+@@ -246,33 +274,69 @@ int csum_bitmap(unsigned long* bitmap, struct btrfs_root *root){
+ }
+ 
+ 
+-void dump_start_leaf(unsigned long* bitmap, struct btrfs_root *root, struct extent_buffer *eb, int follow){
++void dump_start_leaf(unsigned long* bitmap, struct btrfs_root *root, struct extent_buffer *eb, int follow);
+ 
+-    u64 bytenr;
+-    u64 size;
+-    u64 objectid;
+-    u64 offset;
+-    u32 type;
+-    int i;
+-    struct btrfs_disk_key disk_key;
+-    struct btrfs_file_extent_item *fi;
++/// mark the tree log of one subvolume: "slot" of "eb" is its ROOT_ITEM in the log root tree
++static void dump_log_tree(unsigned long* bitmap, struct btrfs_root *root, struct extent_buffer *eb, int slot)
++{
++    struct btrfs_root_item ri;
++    struct btrfs_tree_parent_check check = { 0 };
++    struct extent_buffer *log;
++    u64 size = (u64)root->fs_info->nodesize;
++
++    if (btrfs_item_size(eb, slot) < btrfs_legacy_root_item_size())
++	return;
++    memset(&ri, 0, sizeof(ri));
++    read_extent_buffer(eb, &ri, btrfs_item_ptr_offset(eb, slot),
++	    btrfs_item_size(eb, slot) < sizeof(ri) ? btrfs_item_size(eb, slot) : sizeof(ri));
++    check_extent_bitmap(bitmap, btrfs_root_bytenr(&ri), &size, 0);
++    log = read_tree_block(root->fs_info, btrfs_root_bytenr(&ri), &check);
++    if (IS_ERR_OR_NULL(log) || !extent_buffer_uptodate(log)) {
++	unreadable_tree_blocks++;
++	log_mesg(0, 0, 1, fs_opt.debug, "%s: failed to read log tree block %llu\n", __FILE__,
++		(unsigned long long)btrfs_root_bytenr(&ri));
++	if (!IS_ERR_OR_NULL(log))
++	    free_extent_buffer(log);
++	return;
++    }
++    dump_start_leaf(bitmap, root, log, 1);
++    free_extent_buffer(log);
++}
+ 
++void dump_start_leaf(unsigned long* bitmap, struct btrfs_root *root, struct extent_buffer *eb, int follow){
+ 
+-    if (!eb)
++	u64 bytenr;
++	/* size must always be initialized to nodesize: it is used to mark
++	 * this tree block. Leaving it uninitialized marks nodes with an
++	 * indeterminate length, which is mostly rejected by
++	 * check_extent_bitmap(), so interior nodes of multi-level trees are
++	 * silently dropped from the bitmap. */
++	u64 size = (u64)root->fs_info->nodesize;
++	u64 objectid;
++	u64 offset;
++	u32 type;
++	int i;
++	struct btrfs_disk_key disk_key;
++	struct btrfs_file_extent_item *fi;
++
++
++	if (!eb)
+ 	return;
++    /* Every tree block, leaf or node, is marked here and only here: with the
++     * "single" profile a mark runs over the rest of the chunk, so repeating it
++     * for every child takes long on file systems with many snapshots. */
++    check_extent_bitmap(bitmap, btrfs_header_bytenr(eb), &size, 0);
+     u32 nr = btrfs_header_nritems(eb);
+ 
+     if (nr > ((root->fs_info->nodesize - sizeof(struct btrfs_header)) / sizeof(struct btrfs_item))) {
++	unreadable_tree_blocks++;
+         log_mesg(0, 0, 1, fs_opt.debug, "Invalid number of items in btrfs node %llu, nritems: %d\n",
+             (unsigned long long)btrfs_header_bytenr(eb), nr);
+         return;
+     }
+ 
+     if (btrfs_is_leaf(eb)) {
+-	size = (u64)root->fs_info->nodesize;
+ 	log_mesg(3, 0, 0, fs_opt.debug, "%s: DUMP: leaf %llu\n", __FILE__, (unsigned long long)btrfs_header_bytenr(eb));
+-	bytenr = (unsigned long long)btrfs_header_bytenr(eb);
+-	check_extent_bitmap(bitmap, bytenr, &size, 0);
+ 	for (i = 0 ; i < nr ; i++) {
+ 	    btrfs_item_key(eb, &disk_key, i);
+ 	    type = btrfs_disk_key_type(&disk_key);
+@@ -281,12 +345,21 @@ void dump_start_leaf(unsigned long* bitmap, struct btrfs_root *root, struct exte
+ 			struct btrfs_file_extent_item);
+ 		dump_file_extent_item(bitmap, eb, i, fi);
+ 	    }
+-	    if (type == BTRFS_EXTENT_ITEM_KEY){
++	    if (type == BTRFS_EXTENT_ITEM_KEY || type == BTRFS_METADATA_ITEM_KEY){
+ 		objectid = btrfs_disk_key_objectid(&disk_key);
+ 		offset = btrfs_disk_key_offset(&disk_key);
+-		log_mesg(3, 0, 0, fs_opt.debug, "%s: type == BTRFS_EXTENT_ITEM_KEY %llu %llu\n", __FILE__, objectid, offset);
++		/* the key offset of a METADATA_ITEM is the level of the tree
++		 * block, not a length: the length is always one node */
++		if (type == BTRFS_METADATA_ITEM_KEY)
++		    offset = (u64)root->fs_info->nodesize;
++		log_mesg(3, 0, 0, fs_opt.debug, "%s: type == EXTENT/METADATA_ITEM_KEY(%u) %llu %llu\n", __FILE__, type, objectid, offset);
+ 		check_extent_bitmap(bitmap, objectid, &offset, 1);
+ 	    }
++	    /* The log root tree holds one ROOT_ITEM for each subvolume with a
++	     * tree log. Log trees are listed neither in the root tree nor in
++	     * the extent tree. */
++	    if (type == BTRFS_ROOT_ITEM_KEY && btrfs_header_owner(eb) == BTRFS_TREE_LOG_OBJECTID)
++		dump_log_tree(bitmap, root, eb, i);
+ 
+ 	}
+ 	return;
+@@ -313,27 +386,27 @@ void dump_start_leaf(unsigned long* bitmap, struct btrfs_root *root, struct exte
+     log_mesg(3, 0, 0, fs_opt.debug, "%s: follow %i\n", __FILE__, follow);
+     for (i = 0; i < nr; i++) {
+ 	log_mesg(3, 0, 0, fs_opt.debug, "%s: follow %i\n", __FILE__, follow);
+-	bytenr = (unsigned long long)btrfs_header_bytenr(eb);
+-	check_extent_bitmap(bitmap, bytenr, &size, 0);
++	bytenr = (unsigned long long)btrfs_node_blockptr(eb, i);
+         struct btrfs_tree_parent_check check = {
+             .owner_root = btrfs_header_owner(eb),
+             .transid = btrfs_node_ptr_generation(eb, i),
+             .level = btrfs_header_level(eb),
+         };
+-	struct extent_buffer *next = read_tree_block(root->fs_info,
+-		btrfs_node_blockptr(eb, i),  &check);
+-	bytenr = (unsigned long long)btrfs_header_bytenr(next);
+-	check_extent_bitmap(bitmap, bytenr, &size, 0);
+-	if (!extent_buffer_uptodate(next)) {
+-	    log_mesg(0, 0, 1, fs_opt.debug, "%s: failed to read %llu in tree %llu\n", __FILE__,
+-		    (unsigned long long)btrfs_node_blockptr(eb, i),
+-		    (unsigned long long)btrfs_header_owner(eb));
++	struct extent_buffer *next = read_tree_block(root->fs_info, bytenr, &check);
++	/* read_tree_block() returns ERR_PTR() on failure. A child is always
++	 * exactly one level below its parent; following a corrupted pointer
++	 * could end in a loop. In both cases save the block itself and count
++	 * the loss: the tree below it cannot be walked. */
++	if (IS_ERR_OR_NULL(next) || !extent_buffer_uptodate(next) ||
++		btrfs_header_level(next) != btrfs_header_level(eb) - 1) {
++	    unreadable_tree_blocks++;
++	    log_mesg(0, 0, 1, fs_opt.debug, "%s: failed to read tree block %llu in tree %llu\n", __FILE__,
++		    bytenr, (unsigned long long)btrfs_header_owner(eb));
++	    check_extent_bitmap(bitmap, bytenr, &size, 0);
++	    if (!IS_ERR_OR_NULL(next))
++		free_extent_buffer(next);
+ 	    continue;
+ 	}
+-	if (btrfs_is_leaf(next) && btrfs_header_level(eb) != 1)
+-	    log_mesg(0, 0, 1, fs_opt.debug, "%s(%i): BUG\n", __FILE__, __LINE__);
+-	if (btrfs_header_level(next) !=	btrfs_header_level(eb) - 1)
+-	    log_mesg(0, 0, 1, fs_opt.debug, "%s(%i): BUG\n", __FILE__, __LINE__);
+ 
+ 	dump_start_leaf(bitmap, root, next, 1);
+ 	free_extent_buffer(next);
+@@ -424,9 +497,43 @@ void read_bitmap(char* device, file_system_info fs_info, unsigned long* bitmap,
+     //check_extent_bitmap(bitmap, btrfs_root_bytenr(&info->quota_root->root_item), &block_size);
+     check_extent_bitmap(bitmap, btrfs_root_bytenr(&info->dev_root->root_item), &bsize, 0);
+     //check_extent_bitmap(bitmap, btrfs_root_bytenr(&info->tree_root->root_item), &block_size);
+-    //check_extent_bitmap(bitmap, btrfs_root_bytenr(&info->chunk_root->root_item), &bsize);
++    /* chunk_root address lives in the superblock, not as a ROOT_ITEM in the
++     * root tree, so chunk_root->root_item.bytenr is 0. Read it from the
++     * superblock directly to guarantee the chunk root node is always marked
++     * used even if the recursive dump_start_leaf() walk below is skipped
++     * (e.g. when info->chunk_root->node is NULL) or fails. */
++    check_extent_bitmap(bitmap, btrfs_super_chunk_root(info->super_copy), &bsize, 0);
+     check_extent_bitmap(bitmap, btrfs_root_bytenr(&info->fs_root->root_item), &bsize, 0);
+ 
++    /* Root Tree: its address lives in the superblock (btrfs_super_root),
++     * not as a ROOT_ITEM in the root tree itself, so
++     * info->tree_root->root_item.bytenr is 0. Read it from the superblock
++     * directly to guarantee the root tree node is always marked used even
++     * if the recursive dump_start_leaf() walk below is skipped (e.g. when
++     * info->tree_root->node is NULL) or fails. */
++    check_extent_bitmap(bitmap, btrfs_super_root(info->super_copy), &bsize, 0);
++
++    /* Quota Tree: optional, may be NULL when quotas are disabled. Only the
++     * ROOT_ITEM_KEY scan below covers it otherwise; mark it explicitly so
++     * a failing read_tree_block() cannot silently drop quota metadata. */
++    if (info->quota_root)
++	check_extent_bitmap(bitmap, btrfs_root_bytenr(&info->quota_root->root_item), &bsize, 0);
++
++    /* UUID Tree: optional, may be NULL. Same rationale as quota_root. */
++    if (info->uuid_root)
++	check_extent_bitmap(bitmap, btrfs_root_bytenr(&info->uuid_root->root_item), &bsize, 0);
++
++    /* Raid Stripe Tree: feature-gated (BTRFS_FEATURE_INCOMPAT_RAID_STRIPE_TREE),
++     * may be NULL when the feature is not enabled. */
++    if (btrfs_fs_incompat(info, RAID_STRIPE_TREE) && info->stripe_root)
++	check_extent_bitmap(bitmap, btrfs_root_bytenr(&info->stripe_root->root_item), &bsize, 0);
++
++    if (btrfs_fs_compat_ro(info, BLOCK_GROUP_TREE)) {
++        struct btrfs_root *bg_root = btrfs_block_group_root(info);
++        if (bg_root)
++            check_extent_bitmap(bitmap, btrfs_root_bytenr(&bg_root->root_item), &bsize, 0);
++    }
++
+     //log_mesg(3, 0, 0, fs_opt.debug, "%s: super tree done.\n", __FILE__);
+ 
+     if (info->tree_root->node) {
+@@ -437,6 +544,20 @@ void read_bitmap(char* device, file_system_info fs_info, unsigned long* bitmap,
+ 	log_mesg(3, 0, 0, fs_opt.debug, "%s: chunk tree:\n", __FILE__);
+ 	dump_start_leaf(bitmap, info->chunk_root, info->chunk_root->node, 1);
+     }
++    /* After a crash or power loss the superblock points to a log root tree,
++     * which the kernel replays at the next mount. Without its blocks the
++     * restored file system cannot be mounted at all. */
++    if (btrfs_super_log_root(info->super_copy)) {
++	check_extent_bitmap(bitmap, btrfs_super_log_root(info->super_copy), &bsize, 0);
++	if (info->log_root_tree && info->log_root_tree->node && extent_buffer_uptodate(info->log_root_tree->node)) {
++	    log_mesg(3, 0, 0, fs_opt.debug, "%s: log root tree:\n", __FILE__);
++	    dump_start_leaf(bitmap, info->log_root_tree, info->log_root_tree->node, 1);
++	} else {
++	    unreadable_tree_blocks++;
++	    log_mesg(0, 0, 1, fs_opt.debug, "%s: failed to read the log root tree %llu\n", __FILE__,
++		    (unsigned long long)btrfs_super_log_root(info->super_copy));
++	}
++    }
+     tree_root_scan = info->tree_root;
+ 
+     if (!extent_buffer_uptodate(tree_root_scan->node))
+@@ -446,6 +567,11 @@ void read_bitmap(char* device, file_system_info fs_info, unsigned long* bitmap,
+     key.objectid = 0;
+     key.type = BTRFS_ROOT_ITEM_KEY;
+     ret = btrfs_search_slot(NULL, tree_root_scan, &key, &path, 0, 0);
++    if (ret < 0) {
++	unreadable_tree_blocks++;
++	log_mesg(0, 0, 1, fs_opt.debug, "%s: failed to search the root tree\n", __FILE__);
++	goto no_node;
++    }
+     while(1) {
+ 	leaf = path.nodes[0];
+ 	slot = path.slots[0];
+@@ -462,21 +588,47 @@ void read_bitmap(char* device, file_system_info fs_info, unsigned long* bitmap,
+ 	    unsigned long offset;
+ 	    struct extent_buffer *buf;
+             struct btrfs_tree_parent_check check = { 0 };
++	    unsigned long unreadable_before = unreadable_tree_blocks;
+ 
+ 	    offset = btrfs_item_ptr_offset(leaf, slot);
+ 	    read_extent_buffer(leaf, &ri, offset, sizeof(ri));
+ 	    buf = read_tree_block(tree_root_scan->fs_info, btrfs_root_bytenr(&ri), &check);
+-	    if (!extent_buffer_uptodate(buf))
+-		goto next;
++	    if (IS_ERR_OR_NULL(buf)) {
++		/* see the note in dump_start_leaf(): read_tree_block() may
++		 * return ERR_PTR(); skipping silently would drop this whole
++		 * tree from the bitmap. Its address is still marked below via
++		 * the extent tree walk, but its contents are not. */
++		unreadable_tree_blocks++;
++		log_mesg(0, 0, 1, fs_opt.debug, "%s: failed to read root tree block %llu (objectid %llu)\n", __FILE__,
++			(unsigned long long)btrfs_root_bytenr(&ri),
++			(unsigned long long)found_key.objectid);
++		goto dropped;
++	    }
++	    if (!extent_buffer_uptodate(buf)) {
++		unreadable_tree_blocks++;
++		log_mesg(0, 0, 1, fs_opt.debug, "%s: root tree block %llu (objectid %llu) is not uptodate\n", __FILE__,
++			(unsigned long long)btrfs_root_bytenr(&ri),
++			(unsigned long long)found_key.objectid);
++		free_extent_buffer(buf);
++		goto dropped;
++	    }
+ 	    dump_start_leaf(bitmap, tree_root_scan, buf, 1);
+ 	    free_extent_buffer(buf);
++dropped:
++	    /* A subvolume that is being deleted (no references left) still has
++	     * its ROOT_ITEM, but part of its blocks is already freed and may be
++	     * discarded or reused. That is not an error: the blocks still in use
++	     * are listed in the extent tree. */
++	    if (btrfs_root_refs(&ri) == 0)
++		unreadable_tree_blocks = unreadable_before;
+ 	}
+-next:
+ 	path.slots[0]++;
+     }
+ no_node:
+     //csum_bitmap(bitmap, root);
+     btrfs_release_path(&path);
++    if (unreadable_tree_blocks)
++	log_mesg(0, 1, 1, fs_opt.debug, "%s: %lu tree block(s) could not be read, so the image would be incomplete. Check the file system, or use the rescue option to save it anyway\n", __FILE__, unreadable_tree_blocks);
+ }
+ 
+ void read_super_blocks(char* device, file_system_info* fs_info)

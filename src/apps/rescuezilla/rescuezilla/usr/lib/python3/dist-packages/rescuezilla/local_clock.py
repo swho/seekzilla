@@ -105,7 +105,8 @@ def has_internal_linux(lsblk_lines: Optional[Iterable[str]] = None) -> bool:
                 ["lsblk", "--pairs", "--paths", "--inverse", "--output", "NAME,TYPE,TRAN,RM,FSTYPE"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
-                universal_newlines=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=15,
             )
         except (OSError, subprocess.SubprocessError):

@@ -151,7 +151,9 @@ partclone.restore.v0.2.43.amd64:
 partclone-latest: SRC_DIR=$(shell pwd)/src/third-party/partclone-latest
 partclone-latest: AMD64_BUILD_DIR=$(BASE_BUILD_DIRECTORY)/$(CODENAME).$(ARCH)
 partclone-latest: PARTCLONE_LATEST_BUILD_DIR=$(AMD64_BUILD_DIR)/partclone-latest
-partclone-latest: PARTCLONE_PKG_VERSION=0.3.47
+# "+seekzilla1": shows in "Info-packages.txt" of every backup that the patched partclone made it.
+partclone-latest: PARTCLONE_PKG_VERSION=0.3.47+seekzilla1
+partclone-latest: PARTCLONE_LATEST_PATCHES=$(sort $(wildcard $(shell pwd)/src/third-party/patches/partclone-latest/*.patch))
 # SeekZilla v2.4.2: hardware CRC32 through Intel ISA-L. Without it partclone computes the image checksum one
 # byte at a time, which caps every backup at a few hundred MB/s. ISA-L is linked dynamically, so this is limited to
 # the releases whose package list (chroot-steps-part-1.sh) installs "libisal2".
@@ -165,6 +167,9 @@ partclone-latest:
 	rsync -rP "$(SRC_DIR)/" "$(PARTCLONE_LATEST_BUILD_DIR)/"
 	# Since it's a cloned folder of a git repository, it's also needs git safe.directory
 	git config --global --add safe.directory "$(PARTCLONE_LATEST_BUILD_DIR)"
+	# SeekZilla v2.4.5: apply our patches to the copy (the submodule stays as it is). A patch that does not apply stops the build.
+	test -n "$(PARTCLONE_LATEST_PATCHES)"
+	for patch in $(PARTCLONE_LATEST_PATCHES); do echo "Applying $$patch"; patch --directory="$(PARTCLONE_LATEST_BUILD_DIR)" --strip=1 --forward --fuzz=0 --batch < "$$patch" || exit 1; done
 	cd $(PARTCLONE_LATEST_BUILD_DIR) && autoreconf -i
 	cd $(PARTCLONE_LATEST_BUILD_DIR) && ./configure --enable-ncursesw --enable-static --enable-extfs --enable-reiser4 --enable-ntfs --enable-fat --enable-exfat --enable-hfsp --enable-apfs --enable-btrfs --enable-minix --enable-f2fs --enable-nilfs2 $(PARTCLONE_ISAL_OPT)
 	# Fail the build rather than silently shipping the slow checksum.
