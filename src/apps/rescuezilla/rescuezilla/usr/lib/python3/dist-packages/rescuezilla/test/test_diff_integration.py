@@ -40,6 +40,7 @@ from unittest import mock
 import backup_manager
 import backup_set
 import block_hash as bh
+import free_space
 import diff_format as df
 import diff_synthesizer as ds
 import seekable_compressor as sc
@@ -1519,6 +1520,16 @@ class _FakeRadio(_FakeWidget):
             r.emit("toggled")
 
 
+class _FakeCheckButton(_FakeWidget):
+    active = False
+
+    def get_active(self):
+        return self.active
+
+    def set_active(self, value):
+        self.active = bool(value)
+
+
 class _FakeCombo(_FakeWidget):
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
@@ -1577,7 +1588,8 @@ def _make_fake_gtk():
         Frame=_FakeWidget, Box=_FakeWidget, Label=_FakeWidget, Button=_FakeWidget,
         Viewport=_FakeWidget, ScrolledWindow=_FakeWidget, ProgressBar=_FakeWidget,
         Dialog=_FakeWidget, ComboBoxText=_FakeCombo, RadioButton=_FakeRadio,
-        MessageDialog=_FakeMessageDialog, EventBox=_FakeWidget,
+        MessageDialog=_FakeMessageDialog, EventBox=_FakeWidget, CheckButton=_FakeCheckButton,
+        Align=enum(START="start", CENTER="center", END="end", FILL="fill"), Justification=enum(CENTER="center"),
         Orientation=enum(VERTICAL="V", HORIZONTAL="H"),
         PolicyType=enum(AUTOMATIC="auto", NEVER="never"),
         ShadowType=enum(IN="in", NONE="none"),
@@ -1634,6 +1646,7 @@ def load_handler_class(extra_ns):
         "Mode": wizard_state.Mode, "Page": wizard_state.Page, "_": lambda s: s,
         "compute_backup_dest_dirs": backup_manager.compute_backup_dest_dirs,
         "re": re, "backup_set": backup_set, "join_sentences": utility.join_sentences,
+        "free_space": free_space, "MAX_DRIVES_AT_ONCE": backup_manager.MAX_DRIVES_AT_ONCE,
     }
     ns.update(extra_ns)
     exec(compile(ast.Module(body=body, type_ignores=[]), path, "exec"), ns)
@@ -1861,9 +1874,13 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         self.assertEqual(objects["backup_step4_text"].get_padding(), (0, 2))  # compacted for 720p
         # Step 6 warning label and Step 5 preview label are injected where expected
         step7 = objects["backup_step7_content_vbox2"].get_children()
-        self.assertEqual(len(step7), 2)
-        self.assertIs(step7[-1], objects["backup_step6_when_ready_label"])
-        self.assertFalse(step7[0].visible)
+        # (v2.4.6: and the "at the same time" option, hidden for one drive)
+        self.assertEqual(
+            step7,
+            [h.diff_compression_warning_label, h.simultaneous_checkbutton,
+             h.simultaneous_label, objects["backup_step6_when_ready_label"]],
+        )
+        self.assertFalse(any(w.visible for w in step7[:3]))
         step5 = objects["backup_step5_content_vbox"].get_children()
         self.assertIs(step5[2], h.backup_step5_preview_label)
         self.assertIs(step5[1], objects["backup_name"])
@@ -2309,6 +2326,130 @@ class Step4HandlerWorkflowTest(unittest.TestCase):
         self.assertTrue(single[1][3].startswith(os.path.join(self.base, "snapshots") + os.sep))
         self.assertEqual(single[2]["diff_base_dir"], self.base)
 
+
+    # -- v2.4.6: free space check and "at the same time" option --------------
+
+    def _at_confirm_page(self, drives=("/dev/sda", "/dev/sdb"), free=10**15, sizes=None):
+        """A wizard on Step 7 whose free space check has just been started."""
+        questions = []
+        self.ns["AreYouSureModalPopup"] = lambda _builder, message, callback: questions.append(
+            (message, callback)
+        )
+        self.ns["GLib"].timeout_add_seconds = lambda _s, fn, *args: self.idle.append(("late", fn, args))
+        drive_state = {dk: {"partitions": {dk + "1": {}}} for dk in drives}
+        parts = collections.OrderedDict(
+            (dk, collections.OrderedDict(
+                [(dk + "1", {"filesystem": "ntfs", "description": "x", "size": 100 * 10**9})]))
+            for dk in drives
+        )
+        _write_valid_bhash(os.path.join(self.base, bh.bhash_index_filename(self.PART)))
+        h, objects = self._handler(drives=drives, drive_state=drive_state, parts_by_drive=parts)
+        h._on_image_folder_scan_complete()
+        self._to_step6(h)
+        self.calls = []
+        h.get_compression_dict = lambda: {"format": "zstd", "level": 3}
+        h.destination_partition_description = "USB disk"
+        h.selected_drive_enduser_friendly_drive_number = "Drive 1"
+        h.selected_drive_capacity = "1.0 TB"
+        h.selected_drive_model = "Disk 1"
+        h.backup_notes = ""
+        h.get_rescue_state = lambda: False
+        h.set_patreon_call_to_action_visible = lambda _v: None
+        h.backup_manager = types.SimpleNamespace(
+            ui_manager=types.SimpleNamespace(update_progress_bar=lambda **_k: None),
+            start_multi_drive_backup=lambda **kw: self.calls.append(kw),
+            start_backup=lambda *a, **kw: self.calls.append(kw),
+        )
+        self.free_bytes, self.used_sizes = free, sizes or {}
+        return h, objects, questions
+
+    def _finish_check(self, h):
+        thread = _DeferredThread.instances[-1]
+        self.idle[:] = [e for e in self.idle if e[0] == "late"]
+        check = free_space.check_destination
+        with mock.patch.object(
+            free_space, "check_destination",
+            side_effect=lambda *a, **kw: check(
+                *a, **kw,
+                reader=lambda dev, _fs: self.used_sizes.get(dev),
+                available=lambda _p: self.free_bytes),
+        ):
+            thread.run()
+        for entry in list(self.idle):
+            if entry[0] != "late":
+                entry[0](*entry[1])
+
+    def test_v246_simultaneous_is_off_by_default_and_only_for_several_drives(self):
+        h, _objects, _q = self._at_confirm_page(drives=("/dev/sda",))
+        self.assertFalse(h.simultaneous_checkbutton.visible)
+        h, objects, _q = self._at_confirm_page()
+        button = h.simultaneous_checkbutton
+        self.assertTrue(button.visible)
+        self.assertFalse(button.get_active())
+        self.assertIn("Risks:", h.simultaneous_label.text)
+        self.assertIn("saved in full", h.simultaneous_label.text)  # sdb: new folder
+        for ticked, wording in ((False, "one drive after the other"), (True, "at the same time")):
+            h.current_page = self.ns["Page"].BACKUP_COMPRESSION_CUSTOMIZATION
+            button.set_active(ticked)
+            h.next_tab(None)
+            confirm = objects["backup_step7_confirm_config_program_defined_text"]
+            self.assertIn(wording, confirm.markup)
+            self._finish_check(h)
+            h.next_tab(None)
+            self.assertIs(self.calls[-1]["simultaneous"], ticked)
+        # A new backup starts with the option off again.
+        h._reset_differential_backup_selection()
+        self.assertFalse(button.get_active())
+
+    def test_v246_next_waits_for_the_free_space_check(self):
+        h, objects, questions = self._at_confirm_page()
+        h.next_tab(None)
+        self.assertEqual(h.current_page, self.ns["Page"].BACKUP_CONFIRM_CONFIGURATION)
+        self.assertFalse(objects["button_next"].sensitive)
+        h.next_tab(None)  # e.g. a double click: nothing may start yet
+        self.assertEqual(self.calls, [])
+        self._finish_check(h)
+        self.assertTrue(objects["button_next"].sensitive)
+        self.assertIn("Free space on the destination drive", h.free_space_label.text)
+        h.next_tab(None)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(questions, [])
+
+    def test_v246_low_space_asks_before_anything_starts(self):
+        h, _objects, questions = self._at_confirm_page(
+            drives=("/dev/sdb",), free=10 * 10**9, sizes={"/dev/sdb1": 90 * 10**9})
+        h.next_tab(None)
+        self._finish_check(h)
+        self.assertIn("probably not enough", h.free_space_label.text)
+        h.next_tab(None)
+        self.assertEqual(len(questions), 1)
+        self.assertEqual(self.calls, [])
+        questions[0][1](False)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(h.current_page, self.ns["Page"].BACKUP_CONFIRM_CONFIGURATION)
+        h.next_tab(None)  # asked again
+        questions[1][1](True)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.errors, [])
+
+    def test_v246_going_back_drops_a_running_check(self):
+        h, objects, questions = self._at_confirm_page(free=1)
+        h.next_tab(None)
+        old = _DeferredThread.instances[-1]
+        h.prev_tab(None)
+        self.assertTrue(objects["button_next"].sensitive)
+        h.next_tab(None)
+        self.assertIsNot(_DeferredThread.instances[-1], old)
+        self.assertFalse(objects["button_next"].sensitive)
+        h._on_free_space_result(h._free_space_check_id - 2, {"verdict": "too_small"})
+        self.assertFalse(objects["button_next"].sensitive)
+        # A drive that does not answer: the timer lets the user go on.
+        late = [e for e in self.idle if e[0] == "late"][-1]
+        self.assertFalse(late[1](*late[2]))
+        self.assertTrue(objects["button_next"].sensitive)
+        self.assertIn("could not be determined", h.free_space_label.text)
+        h.next_tab(None)
+        self.assertEqual((len(self.calls), questions), (1, []))
 
     # -- v2.3 fix round 1 (logic review B1/S2/S3, UI review U1-U5/U9) --------
 

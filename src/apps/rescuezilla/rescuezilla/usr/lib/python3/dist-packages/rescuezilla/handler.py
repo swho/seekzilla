@@ -43,7 +43,8 @@ from datetime import datetime
 
 import backup_set
 import block_hash
-from backup_manager import BackupManager
+import free_space
+from backup_manager import MAX_DRIVES_AT_ONCE, BackupManager
 from gtk_ui_manager import GtkUiManager
 from clone_manager import CloneManager
 from image_explorer_manager import ImageExplorerManager
@@ -1640,6 +1641,66 @@ def backup_set_choice_description(choice, entry=None, indexed=False):
     return _("New backup folder with a Full backup.")
 
 
+def free_space_status_text(result, format_bytes):
+    """Free space, estimate and advice for Step 7 (plain text; `result` as returned
+    by free_space.check_destination(), None when the check did not finish)."""
+    if result is None or result["free"] is None:
+        return _("The free space of the destination drive could not be determined.")
+    estimates = result["estimates"]
+    parts = [_("Free space on the destination drive: {free}.").format(free=format_bytes(result["free"]))]
+    is_range = any(e["basis"] == free_space.BASIS_FULL_USED for e in estimates)
+    if result["known"]:
+        if is_range and result["likely"] < result["high"]:
+            parts.append(
+                _(
+                    "Estimated size of this backup: {low} to {high}, depending on how well the data compresses."
+                ).format(low=format_bytes(result["likely"]), high=format_bytes(result["high"]))
+            )
+        else:
+            parts.append(
+                _("Estimated size of this backup: about {size}, judging by the earlier backups.").format(
+                    size=format_bytes(result["likely"])
+                )
+            )
+    elif result["likely"] > 0:
+        parts.append(
+            _(
+                "Estimated size of this backup: more than {size}; the size of at least one drive cannot be estimated."
+            ).format(size=format_bytes(result["likely"]))
+        )
+    elif any(e["basis"] == free_space.BASIS_DIFF_FIRST for e in estimates):
+        parts.append(
+            _(
+                "The size of a first differential backup cannot be estimated: it holds everything that changed since the Full backup."
+            )
+        )
+    else:
+        parts.append(_("The size of this backup cannot be estimated."))
+    return join_sentences(*parts)
+
+
+def free_space_warning_text(result, format_bytes):
+    """What to do when the backup may not fit ("" = no warning)."""
+    verdict = (result or {}).get("verdict")
+    if verdict == free_space.VERDICT_TOO_SMALL:
+        text = _("The free space is probably not enough for this backup.")
+    elif verdict == free_space.VERDICT_TIGHT:
+        text = _("The free space may not be enough for this backup.")
+    else:
+        return ""
+    points = result.get("deletable") or []
+    if points:
+        text += "\n" + _(
+            "To free space, go back to Step 4 and delete older backup points that you no longer need, for example: {points}"
+        ).format(
+            points=_(", ").join(
+                _("{name} ({size})").format(name=p["name"], size=format_bytes(p["size_bytes"]))
+                for p in points[:3]
+            )
+        )
+    return text
+
+
 def find_backup_set_entry(entries, set_dir):
     """The entry of `entries` (per-drive backup_sets list) whose set_dir is `set_dir`."""
     if not set_dir:
@@ -2694,7 +2755,12 @@ class Handler:
                     self.confirm_backup_configuration()
                     self.current_page = Page.BACKUP_CONFIRM_CONFIGURATION
                     self.builder.get_object("backup_tabs").set_current_page(6)
+                    self._start_free_space_check()
                 elif self.current_page == Page.BACKUP_CONFIRM_CONFIGURATION:
+                    if self._is_free_space_check_running():
+                        return
+                    if not self._confirm_low_free_space():
+                        return
                     self.current_page = Page.BACKUP_PROGRESS
                     self.builder.get_object("backup_tabs").set_current_page(7)
                     self.backup_manager.ui_manager.update_progress_bar(fraction=0)
@@ -2727,6 +2793,7 @@ class Handler:
                             is_rescue=is_rescue,
                             completed_backup_callback=self._on_operation_completed_callback,
                             diff_base_dirs_by_drive=diff_base_dirs_by_drive,
+                            simultaneous=self.is_simultaneous_backup_selected(),
                         )
                     else:
                         # SeekZilla v2.3: only a drive whose Step 4 card chose
@@ -3311,6 +3378,7 @@ class Handler:
                     self.current_page = Page.BACKUP_IMAGE_NAME_SELECTION
                     self.builder.get_object("backup_tabs").set_current_page(4)
                 elif self.current_page == Page.BACKUP_CONFIRM_CONFIGURATION:
+                    self._stop_free_space_check()
                     self.current_page = Page.BACKUP_COMPRESSION_CUSTOMIZATION
                     self.builder.get_object("backup_tabs").set_current_page(5)
                 elif self.current_page == Page.BACKUP_PROGRESS:
@@ -5237,6 +5305,8 @@ class Handler:
         self._bset_fast_scan_popup = None
         self._legacy_step4_tree_scrolled = None
         self._init_diff_compression_warning_label()
+        self._init_simultaneous_option()
+        self._init_free_space_label()
         self._init_backup_step5_preview()
         container = self._get_builder_object("backup_step4_contentvbox")
         if container is None or not hasattr(container, "pack_start"):
@@ -5522,6 +5592,264 @@ class Handler:
             traceback.print_exc()
             self.diff_compression_warning_label = None
 
+    # ------------------------------------------------------------------
+    # v2.4.6: back up several drives at the same time (Step 6, off by default)
+    # ------------------------------------------------------------------
+
+    def _init_simultaneous_option(self):
+        self.simultaneous_checkbutton = None
+        self.simultaneous_label = None
+        container = self._get_builder_object("backup_step7_content_vbox2")
+        if container is None or not hasattr(container, "pack_start"):
+            return
+        try:
+            anchor = self._get_builder_object("backup_step6_when_ready_label")
+            button = Gtk.CheckButton(label=_("Back up these drives at the same time"))
+            button.set_halign(Gtk.Align.START)
+            label = Gtk.Label()
+            label.set_xalign(0.0)
+            label.set_line_wrap(True)
+            label.set_margin_start(24)
+            for widget, padding in ((button, 6), (label, 0)):
+                widget.set_no_show_all(True)
+                container.pack_start(widget, False, False, padding)
+                self._insert_before_widget(container, widget, anchor)
+                widget.hide()
+            self.simultaneous_checkbutton = button
+            self.simultaneous_label = label
+        except Exception:
+            traceback.print_exc()
+
+    def _compact_label(self, name, is_compact):
+        """Smaller space above and below a label, so that the page fits on 1280x720."""
+        label = self._get_builder_object(name)
+        if label is not None and hasattr(label, "get_padding"):
+            label.set_padding(label.get_padding()[0], 4 if is_compact else 20)
+
+    def is_simultaneous_backup_selected(self):
+        button = getattr(self, "simultaneous_checkbutton", None)
+        return bool(
+            button is not None
+            and len(self._get_backup_drive_keys()) > 1
+            and button.get_active()
+        )
+
+    def _has_full_drive(self):
+        """True if at least one drive of this backup is saved in full."""
+        selection = getattr(self, "diff_selection", None) or {}
+        bases = selection.get("base_dirs_by_drive") or {}
+        if self._get_selected_compression_format() not in ("zstd", "gzip"):
+            return True
+        return any(dk not in bases for dk in self._get_backup_drive_keys())
+
+    def _update_simultaneous_option(self):
+        button = getattr(self, "simultaneous_checkbutton", None)
+        if button is None:
+            return
+        count = len(self._get_backup_drive_keys())
+        button.set_visible(count > 1)
+        self.simultaneous_label.set_visible(count > 1)
+        self._compact_label("backup_step6_when_ready_label", count > 1)
+        if count < 2:
+            return
+        esc = GObject.markup_escape_text
+        lines = [
+            esc(
+                _(
+                    "Only worth it for differential backups with few changes, which spend most of the time reading. A Full backup or many changes do not get faster, because every drive writes to the same destination drive."
+                )
+            ),
+            join_sentences(
+                "<b>" + esc(_("Risks:")) + "</b>",
+                esc(
+                    _(
+                        "the source drives get hotter, more memory is used, and if the backup is cancelled or interrupted, the backups of all these drives are incomplete instead of just one."
+                    )
+                ),
+            ),
+        ]
+        if count > MAX_DRIVES_AT_ONCE:
+            lines.append(
+                esc(_("At most {n} drives are copied at a time.").format(n=MAX_DRIVES_AT_ONCE))
+            )
+        if self._has_full_drive():
+            lines.append(
+                "<b>"
+                + esc(
+                    _(
+                        "This time at least one drive is saved in full, so this will probably not be faster."
+                    )
+                )
+                + "</b>"
+            )
+        self.simultaneous_label.set_markup("\n".join(lines))
+
+    def get_drive_order_markup(self):
+        """Step 7 line: one drive after the other / at the same time ("" for one drive)."""
+        if len(self._get_backup_drive_keys()) < 2:
+            return ""
+        esc = GObject.markup_escape_text
+        return join_sentences(
+            "<b>" + esc(_("Order:")) + "</b>",
+            esc(
+                _("the drives are backed up at the same time")
+                if self.is_simultaneous_backup_selected()
+                else _("one drive after the other")
+            ),
+        )
+
+    # ------------------------------------------------------------------
+    # v2.4.6: free space check (Step 7)
+    # ------------------------------------------------------------------
+
+    # A drive that does not answer must not block the wizard.
+    FREE_SPACE_CHECK_TIMEOUT_SECONDS = 20
+
+    def _init_free_space_label(self):
+        self.free_space_label = None
+        self.free_space_result = None
+        self._free_space_check_id = 0
+        self._free_space_check_running = False
+        self._free_space_accepted = False
+        container = self._get_builder_object("backup_step7_content_vbox")
+        if container is None or not hasattr(container, "pack_start"):
+            return
+        try:
+            label = Gtk.Label()
+            label.set_line_wrap(True)
+            label.set_justify(Gtk.Justification.CENTER)
+            label.set_margin_start(30)
+            label.set_margin_end(30)
+            container.pack_start(label, False, False, 6)
+            self._insert_before_widget(
+                container, label, self._get_builder_object("backup_step7_rescue_checkbutton")
+            )
+            label.show()
+            self.free_space_label = label
+            for name in ("backup_step7_text2", "backup_step7_start_backup_label"):
+                self._compact_label(name, True)
+        except Exception:
+            traceback.print_exc()
+
+    def _free_space_check_input(self):
+        """What free_space.check_destination() needs, gathered on the GTK thread."""
+        choices = getattr(self, "bset_confirmed_choices", None) or {}
+        entries = getattr(self, "bset_entries_by_drive", None) or {}
+        bases = (getattr(self, "diff_selection", None) or {}).get("base_dirs_by_drive") or {}
+        compression_format = (self.compression_dict or {}).get("format")
+        drives = []
+        for dk in self._get_backup_drive_keys():
+            choice = choices.get(dk) or {}
+            is_diff = dk in bases and compression_format in ("zstd", "gzip")
+            if choice.get("action") in ("existing_diff", "existing_full"):
+                chosen = find_backup_set_entry(entries.get(dk), choice.get("set_dir"))
+                timelines = [chosen or {}]
+            else:  # a new folder: every earlier backup of this drive tells its size
+                timelines = entries.get(dk) or []
+            points = [p for entry in timelines for p in entry.get("timeline") or []]
+            drives.append(
+                {
+                    "drive_key": dk,
+                    "mode": "diff" if is_diff else "full",
+                    "base_dir": bases.get(dk),
+                    "points": points,
+                    "partitions": dict(self.partitions_to_backup_by_drive.get(dk) or {}),
+                }
+            )
+        return drives, compression_format not in ("none", "uncompressed")
+
+    def _start_free_space_check(self):
+        self._free_space_check_id += 1
+        check_id = self._free_space_check_id
+        self.free_space_result = None
+        self._free_space_accepted = False
+        if self.free_space_label is None:
+            return
+        try:
+            drives, is_compressed = self._free_space_check_input()
+        except Exception:
+            traceback.print_exc()
+            self._show_free_space_result(None)
+            return
+        parent_dir = self._get_backup_parent_dir()
+        self._free_space_check_running = True
+        self.free_space_label.set_text(_("Checking the free space of the destination drive..."))
+        self.builder.get_object("button_next").set_sensitive(False)
+
+        def _worker():
+            try:
+                result = free_space.check_destination(
+                    parent_dir, drives, time.time(), is_compressed=is_compressed
+                )
+                print("Free space check: " + str({k: v for k, v in result.items() if k != "deletable"}))
+            except Exception:
+                traceback.print_exc()
+                result = None
+            GLib.idle_add(self._on_free_space_result, check_id, result)
+
+        threading.Thread(target=_worker, daemon=True).start()
+        GLib.timeout_add_seconds(
+            self.FREE_SPACE_CHECK_TIMEOUT_SECONDS, self._on_free_space_result, check_id, None
+        )
+
+    def _on_free_space_result(self, check_id, result):
+        """GTK thread: the result, or None when it takes too long. Only the first counts."""
+        if check_id == self._free_space_check_id and self._free_space_check_running:
+            self._free_space_check_running = False
+            self._show_free_space_result(result)
+            button = self.builder.get_object("button_next")
+            button.set_sensitive(True)
+            # Disabling "Next" moved the keyboard focus into the text above, which selects it.
+            if hasattr(button, "grab_focus"):
+                button.grab_focus()
+                self.builder.get_object(
+                    "backup_step7_confirm_config_program_defined_text"
+                ).select_region(0, 0)
+        return False
+
+    def _show_free_space_result(self, result):
+        self.free_space_result = result
+        text = GObject.markup_escape_text(free_space_status_text(result, self._format_bytes))
+        warning = free_space_warning_text(result, self._format_bytes)
+        if warning:
+            text += "\n<b>" + GObject.markup_escape_text(warning) + "</b>"
+        self.free_space_label.set_markup(text)
+
+    def _is_free_space_check_running(self):
+        return bool(getattr(self, "_free_space_check_running", False))
+
+    def _stop_free_space_check(self):
+        """The user leaves Step 7: a result that is still to come is ignored."""
+        self._free_space_check_id += 1
+        if self._free_space_check_running:
+            self._free_space_check_running = False
+            self.builder.get_object("button_next").set_sensitive(True)
+
+    def _confirm_low_free_space(self):
+        """True if the backup can start now; else asks, and "Yes" starts it."""
+        warning = free_space_warning_text(self.free_space_result, self._format_bytes)
+        if not warning or self._free_space_accepted:
+            return True
+        AreYouSureModalPopup(
+            self.builder,
+            free_space_status_text(self.free_space_result, self._format_bytes)
+            + "\n\n"
+            + warning
+            + "\n\n"
+            + _(
+                "If the drive becomes full, the partitions that do not fit are not saved and this backup is incomplete."
+            )
+            + "\n\n"
+            + _("Start the backup anyway?"),
+            self._on_low_free_space_answer,
+        )
+        return False
+
+    def _on_low_free_space_answer(self, is_affirmative):
+        if is_affirmative and self.current_page == Page.BACKUP_CONFIRM_CONFIGURATION:
+            self._free_space_accepted = True
+            self.next_tab(None)
+
     def _get_selected_compression_format(self):
         combobox = self._get_builder_object("backup_step6_compression_format_combobox")
         if combobox is None:
@@ -5535,6 +5863,7 @@ class Handler:
             return None
 
     def _update_diff_compression_warning(self):
+        self._update_simultaneous_option()
         label = getattr(self, "diff_compression_warning_label", None)
         if label is None:
             return
@@ -5558,6 +5887,9 @@ class Handler:
 
     def _reset_differential_backup_selection(self):
         self.diff_selection = None
+        if getattr(self, "simultaneous_checkbutton", None) is not None:
+            # Never carried over from an earlier backup.
+            self.simultaneous_checkbutton.set_active(False)
         self.bset_scan = None
         self.bset_entries_by_drive = collections.OrderedDict()
         self.bset_choices = collections.OrderedDict()
@@ -7263,6 +7595,9 @@ class Handler:
             + str(self.compression_dict["level"])
         )
         compression_string += "\n" + self.get_backup_mode_markup()
+        drive_order = self.get_drive_order_markup()
+        if drive_order:
+            compression_string += "\n" + drive_order
         source_drive_heading = GObject.markup_escape_text(_("Source drive"))
         backup_partitions_heading = GObject.markup_escape_text(
             _("Backing up the following partition(s)")

@@ -2569,3 +2569,102 @@ msgstr "備份時這顆磁碟機叫 {old}，現在叫 {new}。已依分割區編
 
 msgid "Could not save some hardware information (the backup continues):"
 msgstr "有部分硬體資訊無法儲存（備份會繼續）："
+
+msgid "The drives were backed up one after the other, because they share a physical disk."
+msgstr "這些磁碟機位於同一顆實體硬碟上，所以改為依序備份。"
+
+msgid "The drives were backed up one after the other, because not enough memory is free."
+msgstr "可用記憶體不足，所以改為依序備份。"
+
+msgid "The drives were backed up at the same time."
+msgstr "這次是同時備份多顆磁碟機。"
+
+msgid "Waiting until the information of the other drives is saved..."
+msgstr "等待其他磁碟機的資訊儲存完成…"
+
+msgid "Waiting for the other drives..."
+msgstr "等待其他磁碟機…"
+
+msgid "This drive is finished."
+msgstr "這顆磁碟機已完成。"
+
+msgid "The backup of this drive did not succeed; see the summary at the end."
+msgstr "這顆磁碟機的備份沒有成功，詳情請看最後的摘要。"
+
+msgid "The destination drive is full. Free some space on it (for example delete an older differential point on Step 4) and back up again."
+msgstr "目的地磁碟機空間已滿。請先清出空間（例如在第 4 步刪除較舊的差異時間點），再重新備份。"
+
+msgid "Back up these drives at the same time"
+msgstr "同時備份這些磁碟機"
+
+msgid "Only worth it for differential backups with few changes, which spend most of the time reading. A Full backup or many changes do not get faster, because every drive writes to the same destination drive."
+msgstr "只適合變動不多的差異備份（時間多半花在讀取）。完整備份或變動很多時不會變快，因為都要寫入同一顆目的地磁碟機。"
+
+msgid "Risks:"
+msgstr "風險："
+
+msgid "the source drives get hotter, more memory is used, and if the backup is cancelled or interrupted, the backups of all these drives are incomplete instead of just one."
+msgstr "來源磁碟機溫度較高、使用較多記憶體；如果中途取消或中斷，這幾顆的備份都會不完整，而不是只有一顆。"
+
+msgid "At most {n} drives are copied at a time."
+msgstr "一次最多同時複製 {n} 顆磁碟機。"
+
+msgid "This time at least one drive is saved in full, so this will probably not be faster."
+msgstr "這次至少有一顆磁碟機是完整備份，所以勾選後很可能不會比較快。"
+
+msgid "Order:"
+msgstr "順序："
+
+msgid "the drives are backed up at the same time"
+msgstr "同時備份多顆磁碟機"
+
+msgid "one drive after the other"
+msgstr "一顆接著一顆，依序備份"
+
+msgid "Checking the free space of the destination drive..."
+msgstr "正在檢查目的地磁碟機的可用空間…"
+
+msgid "The free space of the destination drive could not be determined."
+msgstr "無法得知目的地磁碟機的可用空間。"
+
+msgid "Free space on the destination drive: {free}."
+msgstr "目的地磁碟機可用空間：{free}。"
+
+msgid "Estimated size of this backup: {low} to {high}, depending on how well the data compresses."
+msgstr "這次備份預估需要 {low} 到 {high}，視資料能壓縮多少而定。"
+
+msgid "Estimated size of this backup: about {size}, judging by the earlier backups."
+msgstr "依先前的備份推估，這次大約需要 {size}。"
+
+msgid "Estimated size of this backup: more than {size}; the size of at least one drive cannot be estimated."
+msgstr "這次備份預估需要 {size} 以上；其中至少有一顆磁碟機無法預估大小。"
+
+msgid "The size of a first differential backup cannot be estimated: it holds everything that changed since the Full backup."
+msgstr "第一次差異備份無法預估大小：它會儲存完整備份之後變更過的所有內容。"
+
+msgid "The size of this backup cannot be estimated."
+msgstr "無法預估這次備份的大小。"
+
+msgid "The free space is probably not enough for this backup."
+msgstr "可用空間很可能不夠這次備份。"
+
+msgid "The free space may not be enough for this backup."
+msgstr "可用空間可能不夠這次備份。"
+
+msgid "To free space, go back to Step 4 and delete older backup points that you no longer need, for example: {points}"
+msgstr "要清出空間，可以回到第 4 步刪除不再需要的舊時間點，例如：{points}"
+
+msgid ", "
+msgstr "、"
+
+msgid "{name} ({size})"
+msgstr "{name}（{size}）"
+
+msgid "If the drive becomes full, the partitions that do not fit are not saved and this backup is incomplete."
+msgstr "如果磁碟機在備份途中滿了，放不下的分割區不會儲存，這次的備份就會不完整。"
+
+msgid "Start the backup anyway?"
+msgstr "仍然要開始備份嗎？"
+
+msgid "Saving {partition_name} ({filesystem})"
+msgstr "正在儲存 {partition_name}（{filesystem}）"

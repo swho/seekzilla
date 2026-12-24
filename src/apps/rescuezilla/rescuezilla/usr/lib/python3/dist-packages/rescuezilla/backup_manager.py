@@ -55,7 +55,8 @@ import re
 from typing import Any, Dict, List, Tuple
 
 from ui_manager import UiManager
-from logger import Logger
+from free_space import is_no_space_error
+from logger import Logger, ThreadOutputRouter
 from backup_diagnostics import (
     PartcloneStderrRecorder,
     ProgressWatchdog,
@@ -199,6 +200,141 @@ def prepare_cli_backup_jobs(
     return jobs
 
 
+# SeekZilla v2.4.6: "Back up these drives at the same time". All drives write to
+# the same destination, so more than two do not help.
+MAX_DRIVES_AT_ONCE = 2
+# Below this much available memory the drives are saved one after the other.
+SIMULTANEOUS_MIN_MEMORY_BYTES = 2 * 1024**3
+
+SEQUENTIAL_REASON_SAME_DISK = "same_disk"
+SEQUENTIAL_REASON_LOW_MEMORY = "low_memory"
+
+# The Windows boot partition check mounts every drive's partition on one folder.
+_NTFS_CHECK_MOUNT_LOCK = threading.Lock()
+
+
+def physical_disks(device_node: str, sys_class_block: str = "/sys/class/block") -> set:
+    """Kernel names of the disk(s) that hold a drive, partition, RAID or LVM volume."""
+
+    def _walk(name, depth):
+        directory = os.path.realpath(os.path.join(sys_class_block, name))
+        try:
+            slaves = sorted(os.listdir(os.path.join(directory, "slaves")))
+        except OSError:
+            slaves = []
+        if slaves and depth < 8:
+            found = set()
+            for slave in slaves:
+                found |= _walk(slave, depth + 1)
+            return found
+        if os.path.exists(os.path.join(directory, "partition")):
+            return {os.path.basename(os.path.dirname(directory))}
+        return {name}
+
+    return _walk(os.path.basename(os.path.realpath(device_node)), 0)
+
+
+def reason_to_back_up_in_sequence(jobs, find_disks=physical_disks, available_memory=None):
+    """Why these drives must not be read at the same time ("" = they can be)."""
+    seen = set()
+    for drive_key, partitions, _dest_dir in jobs:
+        disks = set(find_disks(drive_key))
+        for partition_key in partitions or ():
+            if str(partition_key).startswith("/dev/"):
+                disks |= set(find_disks(partition_key))
+        if seen & disks:
+            return SEQUENTIAL_REASON_SAME_DISK
+        seen |= disks
+    if available_memory is None:
+        from seekable_compressor import _get_available_memory_bytes
+
+        available_memory = _get_available_memory_bytes()
+    if available_memory is not None and available_memory < SIMULTANEOUS_MIN_MEMORY_BYTES:
+        return SEQUENTIAL_REASON_LOW_MEMORY
+    return ""
+
+
+class _SimultaneousGroup:
+    """Order of work of the drives that are backed up at the same time.
+
+    1. The drive information (partition tables, os-prober, LVM, ...) is saved
+       for one drive after the other: os-prober mounts partitions of EVERY
+       drive, so nothing may be copied before the last drive is done with it.
+    2. Then the partitions are copied, at most MAX_DRIVES_AT_ONCE drives at a time.
+    """
+
+    def __init__(self, total_drives: int, max_copying: int = MAX_DRIVES_AT_ONCE):
+        self._condition = threading.Condition()
+        self._total = total_drives
+        self._max_copying = max(1, max_copying)
+        self._information_saved = set()
+        self._copying = set()
+
+    def _wait(self, is_ready, tick, on_ready=None):
+        while True:
+            tick()
+            with self._condition:
+                if is_ready():
+                    if on_ready is not None:
+                        on_ready()
+                    return
+                self._condition.wait(timeout=0.5)
+
+    def wait_for_turn(self, index: int, tick):
+        self._wait(lambda: self._information_saved.issuperset(range(index)), tick)
+
+    def start_copying(self, index: int, tick):
+        with self._condition:
+            self._information_saved.add(index)
+            self._condition.notify_all()
+        self._wait(
+            lambda: len(self._information_saved) == self._total
+            and len(self._copying) < self._max_copying,
+            tick,
+            on_ready=lambda: self._copying.add(index),
+        )
+
+    def finished(self, index: int):
+        """Must be called however the backup of the drive ended."""
+        with self._condition:
+            self._information_saved.add(index)
+            self._copying.discard(index)
+            self._condition.notify_all()
+
+
+class _SimultaneousStatusBoard:
+    """Combines the progress of several drives into one bar and one text."""
+
+    def __init__(self, real_ui: UiManager, weights, router: ThreadOutputRouter):
+        self._real_ui = real_ui
+        # The text of all drives must not end up in the log of one drive.
+        self._router = router
+        weights = [float(w) if w and w > 0 else 0.0 for w in weights]
+        if not all(weights):
+            weights = [1.0] * len(weights)
+        self._weights = [w / sum(weights) for w in weights]
+        self._fractions = [0.0] * len(weights)
+        self._texts = [""] * len(weights)
+        self._lock = threading.Lock()
+
+    def set_fraction(self, index: int, fraction: float):
+        with self._lock, self._router.not_logged():
+            self._fractions[index] = fraction
+            overall = sum(w * f for w, f in zip(self._weights, self._fractions))
+            self._real_ui.update_progress_bar(fraction=min(1.0, overall))
+
+    def set_text(self, index: int, text: str):
+        # One block per drive, without the blank lines a single drive uses.
+        text = "\n".join(line for line in text.splitlines() if line.strip())
+        with self._lock, self._router.not_logged():
+            if self._texts[index] == text:
+                return
+            self._texts[index] = text
+            self._real_ui.update_progress_status(
+                message="\n\n".join(t for t in self._texts if t)
+            )
+
+
 class _BatchDriveUiProxy:
     """Per-drive UiManager proxy used during multi-disk sequential backup.
 
@@ -271,6 +407,40 @@ class _BatchDriveUiProxy:
     def display_summary_text(self, text_to_display):
         # Deferred to final consolidated multi-drive summary page.
         return
+
+
+class _SimultaneousDriveUiProxy(_BatchDriveUiProxy):
+    """UiManager of one drive while several are backed up at the same time.
+
+    Everything shown goes through the shared status board, and is written only
+    to the log of its own drive.
+    """
+
+    def __init__(self, board: _SimultaneousStatusBoard, **kwargs):
+        super().__init__(**kwargs)
+        self._board = board
+
+    def _log_text(self, message: str):
+        logger = self.logger
+        if logger is not None and message:
+            logger.write(message + "\n")
+
+    def set_logger(self, logger):
+        self.logger = logger
+
+    def update_progress_bar(self, fraction: float):
+        clamped = max(0.0, min(1.0, float(fraction)))
+        self._log_text("Progress of this drive: %.4f" % clamped)
+        self._board.set_fraction(self._drive_index, clamped)
+
+    def update_progress_status(self, message: str):
+        # An empty message only clears the line before the next step.
+        if message.strip():
+            self._log_text(message.rstrip())
+            self._board.set_text(self._drive_index, self._prefix + message)
+
+    def display_status(self, msg1: str, msg2: str):
+        self.update_progress_status(message=msg1 + (("\n" + msg2) if msg2 else ""))
 
 
 class _BackupCancelledError(Exception):
@@ -364,6 +534,12 @@ def describe_pipeline_failure(named_returncodes) -> List[str]:
             line += ". " + cause
         lines.append(line)
     return lines
+
+
+def no_space_reason_text() -> str:
+    return _(
+        "The destination drive is full. Free some space on it (for example delete an older differential point on Step 4) and back up again."
+    )
 
 
 def spawn_backup_pipeline(
@@ -884,6 +1060,57 @@ class BackupManager:
         # v2.3.2: [(partition_key, reason text)] for the final summary.
         self.failed_partition_details = []
         self._watchdog = None
+        self.at_least_one_non_fatal_error = False
+        self.simultaneous = False
+        # v2.4.6: set on the one-drive managers of a simultaneous backup.
+        self._group = None
+        self._group_index = 0
+        self._output_router = None
+        # One BackupManager per drive while drives are backed up at the same time.
+        self._drive_managers = []
+
+    # ------------------------------------------------------------------
+    # v2.4.6: several drives at the same time
+    # ------------------------------------------------------------------
+
+    def _open_logger(self, filepath):
+        if self._output_router is not None:
+            logger = self._output_router.open_logger(filepath)
+            self.ui_manager.set_logger(logger)
+            return logger
+        return Logger(filepath)
+
+    def _partclone_logfile(self):
+        """partclone empties its log file at start: never share one between drives."""
+        if self._group is None:
+            return "/var/log/partclone.log"
+        return "/var/log/partclone." + sanitize_drive_suffix(self.selected_drive_key) + ".log"
+
+    def _shown_status(self, message, partition_key, filesystem):
+        """Progress text of a partition: without the long paths when several drives share the page."""
+        if self._group is None:
+            return message
+        return _("Saving {partition_name} ({filesystem})").format(
+            partition_name=partition_key, filesystem=filesystem
+        )
+
+    def _wait_tick(self):
+        if self.requested_stop:
+            raise _BackupCancelledError()
+        self._touch_progress()
+
+    def _wait_for_information_turn(self):
+        if self._group is None:
+            return
+        if self._group_index > 0:
+            self._set_phase(_("Waiting until the information of the other drives is saved..."))
+        self._group.wait_for_turn(self._group_index, self._wait_tick)
+
+    def _wait_to_copy_partitions(self):
+        if self._group is None:
+            return
+        self._set_phase(_("Waiting for the other drives..."))
+        self._group.start_copying(self._group_index, self._wait_tick)
 
     def _log(self, message: str):
         logger = self.logger
@@ -1326,8 +1553,12 @@ class BackupManager:
         completed_backup_callback,
         on_separate_thread=True,
         diff_base_dirs_by_drive=None,
+        simultaneous=False,
     ):
-        """Sequentially back up multiple drives, each into its own standalone backup folder.
+        """Back up multiple drives, each into its own standalone backup folder.
+
+        The drives are saved one after the other, or at the same time with
+        `simultaneous=True` (v2.4.6, never the default).
 
         Args:
             backup_jobs: List of (drive_key, partitions_to_backup, dest_dir) tuples.
@@ -1359,6 +1590,8 @@ class BackupManager:
         self.completed_backup_callback = completed_backup_callback
         self.diff_base_dirs_by_drive = dict(diff_base_dirs_by_drive or {})
         self.diff_base_dir = None
+        self.simultaneous = bool(simultaneous)
+        self._drive_managers = []
         self.backup_jobs = jobs
         self.drive_state = drive_state
         self.backup_notes = backup_notes
@@ -1397,112 +1630,47 @@ class BackupManager:
     def _do_multi_drive_backup(self):
         real_ui = self.ui_manager
         total_drives = len(self.backup_jobs)
-        batch_sections = []
-        succeeded_count = 0
-        failed_count = 0
-        had_any_non_fatal = False
-        cancelled = False
-
-        for idx, (drive_key, partitions_to_backup, dest_dir) in enumerate(
-            self.backup_jobs
-        ):
-            if self.requested_stop:
-                cancelled = True
-                batch_sections.append(
-                    f"[{idx + 1}/{total_drives}] {drive_key} -> {dest_dir}\n"
-                    f"  " + _("Operation cancelled by user.")
+        notice = ""
+        if self.simultaneous:
+            reason = reason_to_back_up_in_sequence(self.backup_jobs)
+            if reason:
+                self.simultaneous = False
+                notice = {
+                    SEQUENTIAL_REASON_SAME_DISK: _(
+                        "The drives were backed up one after the other, because they share a physical disk."
+                    ),
+                    SEQUENTIAL_REASON_LOW_MEMORY: _(
+                        "The drives were backed up one after the other, because not enough memory is free."
+                    ),
+                }[reason]
+                print(notice)
+        if self.simultaneous:
+            results = self._back_up_drives_simultaneously(real_ui)
+        else:
+            results = []
+            for idx, (drive_key, partitions, dest_dir) in enumerate(self.backup_jobs):
+                if self.requested_stop:
+                    results.append(self._not_started_result(idx, drive_key, dest_dir))
+                    continue
+                proxy = _BatchDriveUiProxy(
+                    real_ui=real_ui,
+                    drive_index=idx,
+                    total_drives=total_drives,
+                    drive_key=drive_key,
                 )
-                continue
-
-            drive_start = datetime.now()
-            proxy = _BatchDriveUiProxy(
-                real_ui=real_ui,
-                drive_index=idx,
-                total_drives=total_drives,
-                drive_key=drive_key,
-            )
-            self.ui_manager = proxy
-            self.selected_drive_key = drive_key
-            self.partitions_to_backup = partitions_to_backup
-            self.dest_dir = dest_dir
-            self.diff_base_dir = _lookup_drive_mapping(
-                getattr(self, "diff_base_dirs_by_drive", None), drive_key
-            )
-            self.logger = None
-            self.failed_partition_count = 0
-            self.succeeded_partition_count = 0
-            drive_succeeded = False
-            drive_err_msg = ""
-
-            try:
-                ret = self.do_backup()
-                if proxy.succeeded is not None:
-                    drive_succeeded = bool(proxy.succeeded)
-                    drive_err_msg = proxy.message
-                elif isinstance(ret, tuple) and len(ret) >= 2:
-                    drive_succeeded = bool(ret[0])
-                    drive_err_msg = str(ret[1] or "")
-                else:
-                    drive_succeeded = True
-                # Never treat a drive with failed partitions as succeeded in batch summary.
-                if self.failed_partition_count > 0:
-                    drive_succeeded = False
-            except Exception:
-                tb = traceback.format_exc()
-                traceback.print_exc()
-                drive_succeeded = False
-                drive_err_msg = _("Error creating backup: ") + tb
-            finally:
-                try:
-                    self._finalize_clonezilla_img_and_id(
-                        dest_dir=dest_dir,
-                        write_img_id=(drive_succeeded and not self.requested_stop),
-                    )
-                except Exception:
-                    traceback.print_exc()
-                self.ui_manager = real_ui
-                real_ui.set_logger(None)
-
-            drive_elapsed = Utility.get_human_readable_minutes_seconds(
-                (datetime.now() - drive_start).total_seconds()
-            )
-            drive_summary = (self.summary_message or "").strip()
-            if self.at_least_one_non_fatal_error:
-                had_any_non_fatal = True
-
-            if self.requested_stop:
-                cancelled = True
-                failed_count += 1
-                status_line = _("Operation cancelled by user.")
-            elif drive_succeeded:
-                succeeded_count += 1
-                status_line = (
-                    _("Backup succeeded with some errors:")
-                    if self.at_least_one_non_fatal_error
-                    else _("Backup saved successfully.")
+                results.append(
+                    self._back_up_batch_drive(idx, drive_key, partitions, dest_dir, proxy)
                 )
-            else:
-                failed_count += 1
-                status_line = _("Backup operation failed:")
 
-            sec_lines = [
-                f"=== [{idx + 1}/{total_drives}] {drive_key} -> {dest_dir} ({drive_elapsed} min) ===",
-                status_line,
-            ]
-            if drive_summary:
-                sec_lines.append(drive_summary)
-            if drive_err_msg:
-                sec_lines.append(drive_err_msg)
-            if proxy.error_messages:
-                sec_lines.extend(proxy.error_messages)
-            batch_sections.append("\n".join(sec_lines))
-
+        cancelled = any(r["cancelled"] for r in results)
+        succeeded_count = sum(1 for r in results if r["succeeded"])
+        failed_count = sum(1 for r in results if r["failed"])
         overall_succeeded = (
             (failed_count == 0)
             and (not cancelled)
             and (succeeded_count == total_drives)
         )
-        self.at_least_one_non_fatal_error = had_any_non_fatal
+        self.at_least_one_non_fatal_error = any(r["non_fatal"] for r in results)
         self.summary_message_lock = threading.Lock()
         header = _("Multi-drive backup: {succeeded}/{total} drive(s) succeeded").format(
             succeeded=succeeded_count, total=total_drives
@@ -1511,7 +1679,13 @@ class BackupManager:
             header += ", " + _("{failed} failed").format(failed=failed_count)
         if cancelled:
             header += " (" + _("cancelled") + ")"
-        self.summary_message = header + "\n\n" + "\n\n".join(batch_sections) + "\n"
+        if self.simultaneous:
+            header += "\n" + _("The drives were backed up at the same time.")
+        elif notice:
+            header += "\n" + notice
+        self.summary_message = (
+            header + "\n\n" + "\n\n".join(r["section"] for r in results) + "\n"
+        )
         if overall_succeeded:
             real_ui.update_progress_bar(fraction=1.0)
         err_msg = _("Operation cancelled by user.") if cancelled else ""
@@ -1520,6 +1694,189 @@ class BackupManager:
             succeeded=overall_succeeded,
             message=err_msg,
         )
+
+    def _not_started_result(self, idx, drive_key, dest_dir):
+        return {
+            "section": f"[{idx + 1}/{len(self.backup_jobs)}] {drive_key} -> {dest_dir}\n"
+            f"  " + _("Operation cancelled by user."),
+            "succeeded": False,
+            "failed": False,
+            "cancelled": True,
+            "non_fatal": False,
+        }
+
+    def _back_up_batch_drive(self, idx, drive_key, partitions_to_backup, dest_dir, proxy):
+        """Back up one drive of a batch with this manager; returns its part of the summary."""
+        drive_start = datetime.now()
+        previous_ui = self.ui_manager
+        self.ui_manager = proxy
+        self.selected_drive_key = drive_key
+        self.partitions_to_backup = partitions_to_backup
+        self.dest_dir = dest_dir
+        self.diff_base_dir = _lookup_drive_mapping(
+            getattr(self, "diff_base_dirs_by_drive", None), drive_key
+        )
+        self.logger = None
+        self.failed_partition_count = 0
+        self.succeeded_partition_count = 0
+        drive_succeeded = False
+        drive_err_msg = ""
+
+        try:
+            ret = self.do_backup()
+            if proxy.succeeded is not None:
+                drive_succeeded = bool(proxy.succeeded)
+                drive_err_msg = proxy.message
+            elif isinstance(ret, tuple) and len(ret) >= 2:
+                drive_succeeded = bool(ret[0])
+                drive_err_msg = str(ret[1] or "")
+            else:
+                drive_succeeded = True
+            # Never treat a drive with failed partitions as succeeded in batch summary.
+            if self.failed_partition_count > 0:
+                drive_succeeded = False
+        except Exception:
+            tb = traceback.format_exc()
+            traceback.print_exc()
+            drive_succeeded = False
+            drive_err_msg = _("Error creating backup: ") + tb
+        finally:
+            try:
+                self._finalize_clonezilla_img_and_id(
+                    dest_dir=dest_dir,
+                    write_img_id=(drive_succeeded and not self.requested_stop),
+                )
+            except Exception:
+                traceback.print_exc()
+            self.ui_manager = previous_ui
+            previous_ui.set_logger(None)
+
+        drive_elapsed = Utility.get_human_readable_minutes_seconds(
+            (datetime.now() - drive_start).total_seconds()
+        )
+        drive_summary = (self.summary_message or "").strip()
+        cancelled = bool(self.requested_stop)
+
+        if cancelled:
+            status_line = _("Operation cancelled by user.")
+        elif drive_succeeded:
+            status_line = (
+                _("Backup succeeded with some errors:")
+                if self.at_least_one_non_fatal_error
+                else _("Backup saved successfully.")
+            )
+        else:
+            status_line = _("Backup operation failed:")
+
+        sec_lines = [
+            f"=== [{idx + 1}/{proxy._total_drives}] {drive_key} -> {dest_dir} ({drive_elapsed} min) ===",
+            status_line,
+        ]
+        if drive_summary:
+            sec_lines.append(drive_summary)
+        if drive_err_msg:
+            sec_lines.append(drive_err_msg)
+        if proxy.error_messages:
+            sec_lines.extend(proxy.error_messages)
+        return {
+            "section": "\n".join(sec_lines),
+            "succeeded": drive_succeeded and not cancelled,
+            "failed": cancelled or not drive_succeeded,
+            "cancelled": cancelled,
+            "non_fatal": bool(self.at_least_one_non_fatal_error),
+        }
+
+    def _back_up_drives_simultaneously(self, real_ui):
+        """One BackupManager and one thread per drive; returns the results in job order.
+
+        Every manager has its own processes, log file, summary and watchdog, so
+        the backup of one drive runs exactly as it does alone.
+        """
+        total_drives = len(self.backup_jobs)
+        group = _SimultaneousGroup(total_drives)
+        weights = []
+        for _drive_key, partitions, _dest_dir in self.backup_jobs:
+            sizes = partitions.values() if isinstance(partitions, dict) else ()
+            weights.append(sum(int(part.get("size") or 0) for part in sizes))
+        router = ThreadOutputRouter()
+        board = _SimultaneousStatusBoard(real_ui, weights, router)
+        results = [None] * total_drives
+        managers = []
+        for idx, (drive_key, _partitions, _dest_dir) in enumerate(self.backup_jobs):
+            proxy = _SimultaneousDriveUiProxy(
+                board=board,
+                real_ui=real_ui,
+                drive_index=idx,
+                total_drives=total_drives,
+                drive_key=drive_key,
+            )
+            manager = BackupManager(proxy, self.human_readable_version)
+            manager._group = group
+            manager._group_index = idx
+            manager._output_router = router
+            manager.backup_timestart = self.backup_timestart
+            manager.completed_backup_callback = lambda is_success: None
+            manager.diff_base_dirs_by_drive = self.diff_base_dirs_by_drive
+            manager.drive_state = self.drive_state
+            manager.backup_notes = self.backup_notes
+            manager.compression_dict = dict(self.compression_dict)
+            manager.is_rescue = self.is_rescue
+            manager.metadata_only_image_to_annotate = None
+            manager.is_cloning = False
+            manager.summary_message_lock = threading.Lock()
+            manager.summary_message = ""
+            managers.append(manager)
+
+        def _worker(idx):
+            manager = managers[idx]
+            drive_key, partitions, dest_dir = self.backup_jobs[idx]
+            try:
+                results[idx] = manager._back_up_batch_drive(
+                    idx, drive_key, partitions, dest_dir, manager.ui_manager
+                )
+                if results[idx]["succeeded"]:
+                    manager.ui_manager.update_progress_bar(1.0)
+                    manager.ui_manager.update_progress_status(_("This drive is finished."))
+                else:
+                    manager.ui_manager.update_progress_status(
+                        _("The backup of this drive did not succeed; see the summary at the end.")
+                    )
+            except Exception:
+                results[idx] = {
+                    "section": f"=== [{idx + 1}/{total_drives}] {drive_key} -> {dest_dir} ===\n"
+                    + _("Error creating backup: ")
+                    + traceback.format_exc(),
+                    "succeeded": False,
+                    "failed": True,
+                    "cancelled": bool(manager.requested_stop),
+                    "non_fatal": True,
+                }
+            finally:
+                group.finished(idx)
+                router.release_logger()
+
+        # Published before the check of requested_stop: a cancel request either
+        # finds the managers here, or is seen by the line below.
+        self._drive_managers = managers
+        if self.requested_stop:
+            for manager in managers:
+                manager.requested_stop = True
+        router.install()
+        try:
+            threads = [
+                threading.Thread(target=_worker, args=(idx,), daemon=True)
+                for idx in range(total_drives)
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        finally:
+            router.uninstall()
+            self._drive_managers = []
+        self.failed_partition_count = sum(m.failed_partition_count for m in managers)
+        self.succeeded_partition_count = sum(m.succeeded_partition_count for m in managers)
+        return results
 
     def _completed_multi_drive_backup(self, succeeded, message):
         callback_succeeded = succeeded
@@ -1595,6 +1952,8 @@ class BackupManager:
     # Intended to be called via event thread
     def cancel_backup(self):
         self.requested_stop = True
+        for manager in list(self._drive_managers):
+            manager.cancel_backup()
         try:
             self.ui_manager.update_progress_status(
                 message=_("Stopping backup operation...")
@@ -1681,6 +2040,7 @@ class BackupManager:
     def do_backup(self):
         self._start_watchdog()
         try:
+            self._wait_for_information_turn()
             return self._do_backup_inner()
         except _BackupCancelledError:
             self.ui_manager.completed_operation(
@@ -1784,7 +2144,7 @@ class BackupManager:
                 )
                 return False, error_message
 
-        self.logger = Logger(clonezilla_img_filepath)
+        self.logger = self._open_logger(clonezilla_img_filepath)
 
         # Backup RAID information (Clonezilla's dump_software_raid_info_if_exists function)
         original_proc_mdstat_filepath = "/proc/mdstat"
@@ -2729,6 +3089,7 @@ class BackupManager:
             self.partitions_to_backup[partition_key]["cumulative_bytes"] = total_size
             total_size += size
 
+        self._wait_to_copy_partitions()
         loop_result = self._backup_partitions(env=env, total_size=total_size)
         if loop_result is not None:
             return loop_result
@@ -2958,9 +3319,10 @@ class BackupManager:
                     )
                     # Create Clonezilla's NTFS boot reserved partition "sda1.info"
                     tmp_mount = "/tmp/rescuezilla.ntfs.mount"
-                    is_success, message, is_partition_windows_boot_reserved = (
-                        self.is_partition_windows_boot_reserved(partition_key, tmp_mount)
-                    )
+                    with _NTFS_CHECK_MOUNT_LOCK:
+                        is_success, message, is_partition_windows_boot_reserved = (
+                            self.is_partition_windows_boot_reserved(partition_key, tmp_mount)
+                        )
                     if not is_success:
                         with self.summary_message_lock:
                             self.summary_message += message + "\n"
@@ -3297,7 +3659,7 @@ class BackupManager:
             partclone_stderr = self._pump_partclone_progress(
                 p_partclone,
                 partition_key,
-                status_message,
+                self._shown_status(status_message, partition_key, filesystem),
                 total_size,
                 partition_number,
                 on_cancel=_cleanup,
@@ -3436,6 +3798,8 @@ class BackupManager:
                 ("split", split_rc),
             ]
         )
+        if is_no_space_error(writer_stderr, split_stderr):
+            reason_lines.insert(0, no_space_reason_text())
         partition_summary = (
             join_sentences(
                 _("<b>Failed to backup partition</b> {partition_name}").format(
@@ -3535,7 +3899,7 @@ class BackupManager:
                 + Utility.get_partclone_rescue_options(self.is_rescue)
                 + [
                     "--logfile",
-                    "/var/log/partclone.log",
+                    self._partclone_logfile(),
                     "--clone",
                     "--source",
                     partition_key,
@@ -3566,7 +3930,7 @@ class BackupManager:
                 + [
                     "--buffer_size=" + partclone_dd_bs,
                     "--logfile",
-                    "/var/log/partclone.log",
+                    self._partclone_logfile(),
                     "--source",
                     partition_key,
                     "--output",
@@ -3674,7 +4038,7 @@ class BackupManager:
             partclone_stderr = self._pump_partclone_progress(
                 p_partclone,
                 partition_key,
-                filesystem_backup_message,
+                self._shown_status(filesystem_backup_message, partition_key, filesystem),
                 total_size,
                 partition_number,
                 on_cancel=_cleanup_full,
@@ -3750,6 +4114,8 @@ class BackupManager:
                     ("split", split_rc),
                 ]
             )
+            if is_no_space_error(compression_stderr, split_stderr):
+                reason_lines.insert(0, no_space_reason_text())
             partition_summary = (
                 _("<b>Failed to backup partition</b> {partition_name}").format(
                     partition_name=partition_key
