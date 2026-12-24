@@ -13,10 +13,12 @@ identical and differential backups on existing base images keep working.
      extent tree is a second, independent source for every tree block.
    - The tree log is saved. Without it, a file system that was not cleanly unmounted could not be mounted after a restore.
    - Freed blocks of a subvolume that is being deleted do not count as read errors.
+   - File systems on several devices: each image holds the copies, stripes and parity of its own device, and has the size
+     of that device. Before, blocks of all devices were mixed in one image, which could not be restored.
    - Every tree block is marked once per visit, and a tree block with the wrong level is reported and not followed.
 
 diff --git a/src/btrfsclone.c b/src/btrfsclone.c
-index 77a0f35..2c50986 100644
+index 77a0f35..104d79f 100644
 --- a/src/btrfsclone.c
 +++ b/src/btrfsclone.c
 @@ -43,6 +43,12 @@ int block_size = 0;
@@ -32,7 +34,63 @@ index 77a0f35..2c50986 100644
  ///set useb block
  static void set_bitmap(unsigned long* bitmap, uint64_t pos, uint64_t length){
      uint64_t block;
-@@ -153,25 +159,47 @@ static void dump_file_extent_item(unsigned long* bitmap, struct extent_buffer *e
+@@ -108,6 +114,45 @@ static int get_num_copies(struct btrfs_fs_info *fs_info, u64 logical, u64 len)
+ 	return ret;
+ }
+ 
++/* Set only when the file system spans several devices: the id and the size of
++ * the opened one. Every device gets its own image. */
++static u64 this_devid = 0;
++static u64 this_device_size = 0;
++
++/* File system on several devices: mark every copy and every parity stripe of
++ * this logical range that lies on the opened device, and nothing else. */
++static int mark_range_on_this_device(unsigned long* bitmap, u64 bytenr, u64 num_bytes)
++{
++    while (num_bytes > 0) {
++	struct btrfs_multi_bio *multi = NULL;
++	u64 *raid_map = NULL;
++	u64 step = num_bytes;
++	u64 length = num_bytes;
++	int i;
++
++	/* length up to the end of the stripe (or chunk) */
++	if (btrfs_map_block(info, READ, bytenr, &step, NULL, 0, NULL) ||
++		btrfs_map_block(info, WRITE, bytenr, &length, &multi, 0, &raid_map)) {
++	    log_mesg(1, 0, 0, fs_opt.debug, "%s: Couldn't map the block %llu\n", __FILE__, bytenr);
++	    return -ENOENT;
++	}
++	if (step > num_bytes)
++	    step = num_bytes;
++	/* RAID5/6: the whole row, because its parity covers the whole row */
++	if (!raid_map)
++	    length = step;
++	for (i = 0; i < multi->num_stripes; i++) {
++	    if (multi->stripes[i].dev->devid == this_devid)
++		set_bitmap(bitmap, multi->stripes[i].physical, length);
++	}
++	free(raid_map);
++	free(multi);
++	bytenr += step;
++	num_bytes -= step;
++    }
++    return 0;
++}
++
+ int check_extent_bitmap(unsigned long* bitmap, u64 bytenr, u64 *num_bytes, int type)
+ {
+     struct btrfs_multi_bio *multi = NULL;
+@@ -121,6 +166,9 @@ int check_extent_bitmap(unsigned long* bitmap, u64 bytenr, u64 *num_bytes, int t
+     if (*num_bytes % root->fs_info->sectorsize)
+ 	return -EINVAL;
+ 
++    if (this_devid)
++	return mark_range_on_this_device(bitmap, bytenr, *num_bytes);
++
+     if (type == 1){
+ 	maxlen = *num_bytes;
+     }
+@@ -153,25 +201,47 @@ static void dump_file_extent_item(unsigned long* bitmap, struct extent_buffer *e
  				   int slot,
  				   struct btrfs_file_extent_item *fi)
  {
@@ -87,7 +145,7 @@ index 77a0f35..2c50986 100644
  }
  
  int csum_bitmap(unsigned long* bitmap, struct btrfs_root *root){
-@@ -246,33 +274,69 @@ int csum_bitmap(unsigned long* bitmap, struct btrfs_root *root){
+@@ -246,33 +316,69 @@ int csum_bitmap(unsigned long* bitmap, struct btrfs_root *root){
  }
  
  
@@ -109,7 +167,7 @@ index 77a0f35..2c50986 100644
 +    struct btrfs_tree_parent_check check = { 0 };
 +    struct extent_buffer *log;
 +    u64 size = (u64)root->fs_info->nodesize;
-+
+ 
 +    if (btrfs_item_size(eb, slot) < btrfs_legacy_root_item_size())
 +	return;
 +    memset(&ri, 0, sizeof(ri));
@@ -128,7 +186,7 @@ index 77a0f35..2c50986 100644
 +    dump_start_leaf(bitmap, root, log, 1);
 +    free_extent_buffer(log);
 +}
- 
++
 +void dump_start_leaf(unsigned long* bitmap, struct btrfs_root *root, struct extent_buffer *eb, int follow){
  
 -    if (!eb)
@@ -170,7 +228,7 @@ index 77a0f35..2c50986 100644
  	for (i = 0 ; i < nr ; i++) {
  	    btrfs_item_key(eb, &disk_key, i);
  	    type = btrfs_disk_key_type(&disk_key);
-@@ -281,12 +345,21 @@ void dump_start_leaf(unsigned long* bitmap, struct btrfs_root *root, struct exte
+@@ -281,12 +387,21 @@ void dump_start_leaf(unsigned long* bitmap, struct btrfs_root *root, struct exte
  			struct btrfs_file_extent_item);
  		dump_file_extent_item(bitmap, eb, i, fi);
  	    }
@@ -194,7 +252,7 @@ index 77a0f35..2c50986 100644
  
  	}
  	return;
-@@ -313,27 +386,27 @@ void dump_start_leaf(unsigned long* bitmap, struct btrfs_root *root, struct exte
+@@ -313,27 +428,27 @@ void dump_start_leaf(unsigned long* bitmap, struct btrfs_root *root, struct exte
      log_mesg(3, 0, 0, fs_opt.debug, "%s: follow %i\n", __FILE__, follow);
      for (i = 0; i < nr; i++) {
  	log_mesg(3, 0, 0, fs_opt.debug, "%s: follow %i\n", __FILE__, follow);
@@ -236,7 +294,40 @@ index 77a0f35..2c50986 100644
  
  	dump_start_leaf(bitmap, root, next, 1);
  	free_extent_buffer(next);
-@@ -424,9 +497,43 @@ void read_bitmap(char* device, file_system_info fs_info, unsigned long* bitmap,
+@@ -351,6 +466,9 @@ static void fs_open(char* device){
+     //struct btrfs_fs_info *info;
+     u64 bytenr = 0;
+ 
++    if (this_devid)	/* still open, see read_super_blocks() */
++	return;
++
+     log_mesg(0, 0, 0, fs_opt.debug, "\n%s: btrfs library version = %s\n", __FILE__, BTRFS_BUILD_VERSION);
+ 
+     cache_tree_init(&root_cache);
+@@ -379,6 +497,22 @@ static void fs_open(char* device){
+ 	log_mesg(0, 1, 1, fs_opt.debug, "%s: Unable to open %s\n", __FILE__, device);	
+     }
+ 
++    /* info->super_copy may come from another device, so read the super block
++     * of the opened one. */
++    if (btrfs_super_num_devices(info->super_copy) > 1) {
++	struct btrfs_super_block sb;
++	int fd = open(device, O_RDONLY);
++
++	if (fd < 0 || btrfs_read_dev_super(fd, &sb, BTRFS_SUPER_INFO_OFFSET, SBREAD_DEFAULT) < 0)
++	    log_mesg(0, 1, 1, fs_opt.debug, "%s: Unable to read the super block of %s\n", __FILE__, device);
++	else {
++	    this_devid = btrfs_stack_device_id(&sb.dev_item);
++	    this_device_size = btrfs_stack_device_total_bytes(&sb.dev_item);
++	}
++	if (fd >= 0)
++	    close(fd);
++    }
++
+ }
+ 
+ /// close device
+@@ -424,9 +558,43 @@ void read_bitmap(char* device, file_system_info fs_info, unsigned long* bitmap,
      //check_extent_bitmap(bitmap, btrfs_root_bytenr(&info->quota_root->root_item), &block_size);
      check_extent_bitmap(bitmap, btrfs_root_bytenr(&info->dev_root->root_item), &bsize, 0);
      //check_extent_bitmap(bitmap, btrfs_root_bytenr(&info->tree_root->root_item), &block_size);
@@ -281,7 +372,7 @@ index 77a0f35..2c50986 100644
      //log_mesg(3, 0, 0, fs_opt.debug, "%s: super tree done.\n", __FILE__);
  
      if (info->tree_root->node) {
-@@ -437,6 +544,20 @@ void read_bitmap(char* device, file_system_info fs_info, unsigned long* bitmap,
+@@ -437,6 +605,20 @@ void read_bitmap(char* device, file_system_info fs_info, unsigned long* bitmap,
  	log_mesg(3, 0, 0, fs_opt.debug, "%s: chunk tree:\n", __FILE__);
  	dump_start_leaf(bitmap, info->chunk_root, info->chunk_root->node, 1);
      }
@@ -302,7 +393,7 @@ index 77a0f35..2c50986 100644
      tree_root_scan = info->tree_root;
  
      if (!extent_buffer_uptodate(tree_root_scan->node))
-@@ -446,6 +567,11 @@ void read_bitmap(char* device, file_system_info fs_info, unsigned long* bitmap,
+@@ -446,6 +628,11 @@ void read_bitmap(char* device, file_system_info fs_info, unsigned long* bitmap,
      key.objectid = 0;
      key.type = BTRFS_ROOT_ITEM_KEY;
      ret = btrfs_search_slot(NULL, tree_root_scan, &key, &path, 0, 0);
@@ -314,7 +405,7 @@ index 77a0f35..2c50986 100644
      while(1) {
  	leaf = path.nodes[0];
  	slot = path.slots[0];
-@@ -462,21 +588,47 @@ void read_bitmap(char* device, file_system_info fs_info, unsigned long* bitmap,
+@@ -462,21 +649,47 @@ void read_bitmap(char* device, file_system_info fs_info, unsigned long* bitmap,
  	    unsigned long offset;
  	    struct extent_buffer *buf;
              struct btrfs_tree_parent_check check = { 0 };
@@ -365,3 +456,26 @@ index 77a0f35..2c50986 100644
  }
  
  void read_super_blocks(char* device, file_system_info* fs_info)
+@@ -488,14 +701,21 @@ void read_super_blocks(char* device, file_system_info* fs_info)
+     fs_info->block_size  = btrfs_super_nodesize(root->fs_info->super_copy);
+     fs_info->usedblocks  = btrfs_super_bytes_used(root->fs_info->super_copy) / fs_info->block_size;
+     fs_info->superBlockUsedBlocks = fs_info->usedblocks;
+-    fs_info->device_size = btrfs_super_total_bytes(root->fs_info->super_copy);
++    fs_info->device_size = this_devid ? this_device_size : btrfs_super_total_bytes(root->fs_info->super_copy);
+     fs_info->totalblock  = fs_info->device_size / fs_info->block_size;
++    if (this_devid)
++	log_mesg(0, 0, 1, fs_opt.debug, "%s: this file system has %llu devices, %s is device %llu. Back up and restore all of them together.\n",
++		__FILE__, (unsigned long long)btrfs_super_num_devices(root->fs_info->super_copy), device, (unsigned long long)this_devid);
+     log_mesg(0, 0, 0, fs_opt.debug, "block_size = %i\n", fs_info->block_size);
+     log_mesg(0, 0, 0, fs_opt.debug, "usedblock = %lli\n", fs_info->usedblocks);
+     log_mesg(0, 0, 0, fs_opt.debug, "superBlockUsedBlocks = %lli\n", fs_info->superBlockUsedBlocks);
+     log_mesg(0, 0, 0, fs_opt.debug, "device_size = %llu\n", fs_info->device_size);
+     log_mesg(0, 0, 0, fs_opt.debug, "totalblock = %lli\n", fs_info->totalblock);
+ 
++    /* The btrfs library looks for the other devices only once per process, and
++     * forgets them on close. Keep the file system open for read_bitmap(). */
++    if (this_devid)
++	return;
+     fs_close();
+     log_mesg(0, 0, 0, fs_opt.debug, "%s: fs_close\n", __FILE__);
+ }

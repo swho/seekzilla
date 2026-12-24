@@ -3,7 +3,7 @@
 #   Copyright (C) 2026 Rescuezilla Seekable-Index Community Fork Contributors
 #   Added 2026-12-24 (Community Fork, v2.4.5) (GPL-3.0-or-later).
 # ----------------------------------------------------------------------
-"""SeekZilla v2.4.5: exact command output in the backup folder, and the partclone patch in the build."""
+"""SeekZilla v2.4.5: exact command output in the backup folder, the partclone patch in the build, growing Btrfs."""
 
 import os
 import re
@@ -19,6 +19,8 @@ sys.path.insert(0, PKG_DIR)
 sys.path.insert(0, os.path.dirname(PKG_DIR))
 
 import backup_manager  # noqa: E402
+from utility import Utility  # noqa: E402
+from wizard_state import RESCUEZILLA_MOUNT_TMP_DIR  # noqa: E402
 
 BAD_UTF8 = b"Boot0002* \xff\xa6Windows Boot Manager\tname=\xed\xa1\xa6\n"
 
@@ -109,6 +111,64 @@ class PartclonePatchTest(unittest.TestCase):
         self.assertLess(recipe.index("rsync "), recipe.index("--forward --fuzz=0"))
         self.assertLess(recipe.index("--forward --fuzz=0"), recipe.index("autoreconf"))
         self.assertRegex(makefile, r"PARTCLONE_PKG_VERSION=0\.3\.47\+seekzilla\d+\n")
+
+
+class GrowRestoredBtrfsTest(unittest.TestCase):
+    """The resize step after a restore: one umount, and no mount of a file system on several devices."""
+
+    def grow(self, num_devices, failing=()):
+        ran = []
+
+        def run(description, cmd, use_c_locale, logger=None, **kwargs):
+            ran.append(cmd)
+            return mock.Mock(returncode=int(cmd[0] in failing)), " ".join(cmd), cmd[0] + " failed"
+
+        with tempfile.TemporaryDirectory() as d:
+            device = os.path.join(d, "partition")
+            super_block = bytearray(0x1000)
+            super_block[0x40:0x48] = b"_BHRfS_M"
+            super_block[0x88:0x90] = num_devices.to_bytes(8, "little")
+            Path(device).write_bytes(bytes(0x10000) + super_block)
+            with (
+                mock.patch.object(Utility, "run", side_effect=run),
+                mock.patch.object(Utility, "umount_warn_on_busy", return_value=(True, "")),
+                mock.patch("utility.shutil.which", return_value="/bin/true"),
+                mock.patch("utility.os.path.exists", return_value=True),
+            ):
+                return Utility.grow_filesystems("btrfs", device, mock.Mock()), ran, device
+
+    def test_mounts_resizes_and_unmounts_once(self):
+        result, ran, device = self.grow(1)
+        self.assertEqual((True, ""), result)
+        self.assertEqual(
+            [
+                ["mount", "-t", "btrfs", device, RESCUEZILLA_MOUNT_TMP_DIR],
+                ["btrfs", "filesystem", "resize", "max", RESCUEZILLA_MOUNT_TMP_DIR],
+                ["umount", RESCUEZILLA_MOUNT_TMP_DIR],
+            ],
+            ran,
+        )
+
+    def test_failed_resize_is_reported_after_the_umount(self):
+        result, ran, _ = self.grow(1, failing=("btrfs",))
+        self.assertEqual((False, "btrfs failed"), result)
+        self.assertEqual(["umount", RESCUEZILLA_MOUNT_TMP_DIR], ran[-1])
+
+    def test_failed_umount_is_reported(self):
+        self.assertEqual((False, "umount failed"), self.grow(1, failing=("umount",))[0])
+
+    def test_member_of_a_file_system_on_several_devices_is_not_mounted(self):
+        result, ran, _ = self.grow(2)
+        self.assertEqual((True, ""), result)
+        self.assertEqual([], ran)
+
+    def test_other_content_has_no_btrfs_devices(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, content in (("empty", b""), ("zeros", bytes(0x11000))):
+                path = os.path.join(d, name)
+                Path(path).write_bytes(content)
+                self.assertEqual(0, Utility.query_btrfs_num_devices(path))
+            self.assertEqual(0, Utility.query_btrfs_num_devices(os.path.join(d, "missing")))
 
 
 if __name__ == "__main__":

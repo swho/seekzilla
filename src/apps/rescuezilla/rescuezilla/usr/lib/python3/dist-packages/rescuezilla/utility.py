@@ -1162,12 +1162,35 @@ class Utility:
             return False, failed_message
         return True, process.stdout
 
+    # Number of devices of the Btrfs file system that this partition belongs to, from its super block (0: not readable)
+    @staticmethod
+    def query_btrfs_num_devices(long_device_node):
+        try:
+            with open(long_device_node, "rb") as f:
+                f.seek(0x10000)
+                super_block = f.read(0x90)
+        except OSError:
+            return 0
+        if len(super_block) < 0x90 or super_block[0x40:0x48] != b"_BHRfS_M":
+            return 0
+        return int.from_bytes(super_block[0x88:0x90], "little")
+
     # Grow filesystem to fill partition, like Clonezilla's "-r" implemented in sbin/ocs-resize-part
     # TODO: Clonezilla only supports growing filesystems, and shrinking is a key feature which requires
     # TODO: some thought [1]
     # [1] https://github.com/rescuezilla/rescuezilla/issues/18#issuecomment-823057082
     @staticmethod
     def grow_filesystems(filesystem, long_device_node, logger):
+        if filesystem.lower() == "btrfs":
+            num_devices = Utility.query_btrfs_num_devices(long_device_node)
+            if num_devices > 1:
+                # Never mount one of these on its own: the other members may not be restored yet, and when the original
+                # drive is still connected the kernel could combine the restored member with the original ones.
+                logger.write(
+                    f"{long_device_node} is one of {num_devices} devices of a Btrfs file system: not growing it.\n"
+                )
+                return True, ""
+
         if not os.path.exists(RESCUEZILLA_MOUNT_TMP_DIR) and not os.path.isdir(
             RESCUEZILLA_MOUNT_TMP_DIR
         ):
@@ -1322,31 +1345,20 @@ class Utility:
                         use_c_locale=False,
                         logger=logger,
                     )
-                    # Always umount, even on resize failure
-                    if len(mount_cmd_list) > 0:
-                        (
-                            umount_process,
-                            umount_flat_command_string,
-                            umount_failed_message,
-                        ) = Utility.run(
-                            "Umounting " + combined_identifier,
-                            ["umount", long_device_node],
-                            use_c_locale=False,
-                            logger=logger,
-                        )
-                    if resize_process.returncode != 0:
-                        # Return the resize failed message
-                        return False, resize_failed_message
-                # Unmount even if the resize_command is empty (eg, the JFS case)
+                # Always umount, even on resize failure, and even if the resize_command is empty (eg, the JFS case).
+                # Only once: a second umount always fails, which was reported as a failed resize.
                 if len(mount_cmd_list) > 0:
                     process, flat_command_string, failed_message = Utility.run(
-                        "Umount " + long_device_node,
-                        ["umount", long_device_node],
+                        "Umount " + combined_identifier,
+                        ["umount", RESCUEZILLA_MOUNT_TMP_DIR],
                         use_c_locale=False,
                         logger=logger,
                     )
-                    if process.returncode != 0:
-                        return False, failed_message
+                if len(resize_cmd_list) > 0 and resize_process.returncode != 0:
+                    # Return the resize failed message
+                    return False, resize_failed_message
+                if len(mount_cmd_list) > 0 and process.returncode != 0:
+                    return False, failed_message
 
         if not has_found_key:
             print("Unable to resize " + long_device_node + " " + filesystem)
