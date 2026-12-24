@@ -147,6 +147,7 @@ def spawn_rzdiff_pipeline(synth_cmd_list, consumer_cmd_list, env, synth_stderr_f
             stderr=subprocess.PIPE,
             env=env,
             encoding="utf-8",
+            errors="replace",
         )
     except Exception:
         try:
@@ -531,7 +532,11 @@ class VerifyManager:
                     )
                     verify_cat_proc_key = "cat_" + partition_key
                     self.proc[verify_cat_proc_key] = subprocess.Popen(
-                        cat_cmd_list, stdout=subprocess.PIPE, env=env, encoding="utf-8"
+                        cat_cmd_list,
+                        stdout=subprocess.PIPE,
+                        env=env,
+                        encoding="utf-8",
+                        errors="replace",
                     )
                     verify_decompression_proc_key = (
                         "decompression_" + image.absolute_path + "_" + partition_key
@@ -542,6 +547,7 @@ class VerifyManager:
                         stdout=subprocess.PIPE,
                         env=env,
                         encoding="utf-8",
+                        errors="replace",
                     )
 
                     verify_chkimg_proc_key = (
@@ -558,6 +564,7 @@ class VerifyManager:
                         stderr=subprocess.PIPE,
                         env=env,
                         encoding="utf-8",
+                        errors="replace",
                     )
 
                     # Process partclone output. Partclone outputs an update every 3 seconds, so processing the data

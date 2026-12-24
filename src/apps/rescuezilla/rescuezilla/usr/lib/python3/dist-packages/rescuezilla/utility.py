@@ -348,19 +348,19 @@ class Utility:
 
     @staticmethod
     def read_file_into_string(file_path):
-        with open(file_path, "r") as file:
+        with open(file_path, "r", encoding="utf-8", errors="replace") as file:
             data = file.read()
         return data
 
     @staticmethod
     def read_linebreak_delimited_file_into_list(file_path):
-        with open(file_path) as f:
+        with open(file_path, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
         return lines
 
     @staticmethod
     def read_space_delimited_file_into_list(file_path):
-        with open(file_path) as f:
+        with open(file_path, encoding="utf-8", errors="replace") as f:
             lines = f.read().strip().split(" ")
             map(str.strip, lines)
             # Consider file containing just a newline as empty list.
@@ -574,6 +574,16 @@ class Utility:
         return "{:.1f}".format(duration_minutes + frac)
 
     @staticmethod
+    def decode_output(data):
+        """Decode command output as UTF-8, replacing invalid bytes with U+FFFD rather than raising.
+
+        U+FFFD keeps the result valid for json.loads (unlike backslashreplace) and safe to show in GTK (unlike
+        surrogateescape)."""
+        if data is None:
+            return None
+        return data.decode("utf-8", errors="replace")
+
+    @staticmethod
     def run(
         short_description, cmd_list, use_c_locale, output_filepath=None, logger=None
     ):
@@ -582,9 +592,15 @@ class Utility:
         else:
             env = os.environ.copy()
         flat_command_string = Utility.print_cli_friendly(short_description, [cmd_list])
-        process = subprocess.run(
-            cmd_list, encoding="utf-8", capture_output=True, env=env
-        )
+        # The returned process has str stdout/stderr, plus stdout_bytes holding the raw bytes (only Utility.run sets it).
+        # Captured as bytes, not text: tools like lshw, efibootmgr and "sfdisk --json" print strings straight from
+        # firmware or partition tables (eg, GPT partition names, EFI boot entry descriptions), and those are not
+        # always valid UTF-8 (#673 #402 #412 #668). The exact bytes go to output_filepath, as Clonezilla's shell
+        # redirection would write them; stdout/stderr are decoded with invalid bytes replaced.
+        process = subprocess.run(cmd_list, capture_output=True, env=env)
+        process.stdout_bytes = process.stdout
+        process.stdout = Utility.decode_output(process.stdout)
+        process.stderr = Utility.decode_output(process.stderr)
         logging_output = (
             short_description
             + ": "
@@ -603,9 +619,8 @@ class Utility:
             logger.write(logging_output)
 
         if output_filepath is not None:
-            with open(output_filepath, "a+") as filehandle:
-                # TODO confirm encoding
-                filehandle.write("%s" % process.stdout)
+            with open(output_filepath, "ab") as filehandle:
+                filehandle.write(process.stdout_bytes)
                 filehandle.flush()
 
         fail_description = (
@@ -632,6 +647,7 @@ class Utility:
         process = subprocess.Popen(
             cmd_list,
             encoding="utf-8",
+            errors="replace",
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             env=env,
@@ -882,7 +898,11 @@ class Utility:
             "File compression detection ", [cat_cmd_list, file_cmd_list]
         )
         cat_image_process = subprocess.Popen(
-            cat_cmd_list, stdout=subprocess.PIPE, env=env, encoding="utf-8"
+            cat_cmd_list,
+            stdout=subprocess.PIPE,
+            env=env,
+            encoding="utf-8",
+            errors="replace",
         )
         file_utility_process = subprocess.Popen(
             file_cmd_list,
@@ -890,6 +910,7 @@ class Utility:
             stdout=subprocess.PIPE,
             env=env,
             encoding="utf-8",
+            errors="replace",
         )
         cat_image_process.stdout.close()  # Allow p1 to receive a SIGPIPE if p2 exits.
         stdout, stderr = file_utility_process.communicate()

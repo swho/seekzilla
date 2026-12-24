@@ -662,6 +662,7 @@ class ImageExplorerManager:
                     stdout=subprocess.PIPE,
                     env=env,
                     encoding="utf-8",
+                    errors="replace",
                 )
                 print(
                     "Adding join process with pid "
@@ -779,6 +780,7 @@ class ImageExplorerManager:
                     stdout=subprocess.PIPE,
                     env=env,
                     encoding="utf-8",
+                    errors="replace",
                 )
 
                 if self._check_stop_and_cleanup(
@@ -887,7 +889,7 @@ class ImageExplorerManager:
                         continue
                     else:
                         print(line)
-                        line = line.decode("utf-8")
+                        line = line.decode("utf-8", errors="replace")
                         partclone_nbd_output_list += [line]
                         line = line.strip()
                         m = utility.REMatcher(line)

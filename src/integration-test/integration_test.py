@@ -36,6 +36,10 @@ from constants import (
     VIRTUAL_BOX_HOSTONLYIFS,
     CHECK_SOCKET,
     HOST_SHARED_FOLDER,
+    VIRTUAL_BOX_VM_GROUP,
+    VIRTUAL_BOX_VM_GROUP_FOLDER,
+    VIRTUAL_BOX_VM_DESCRIPTION,
+    GUEST_DICT,
 )
 
 
@@ -49,13 +53,29 @@ def run_command(command, **kwargs):
     return process
 
 
+def kill_orphaned_dhcp_server():
+    # VBoxSVC launches a VBoxNetDHCP process for the host-only interface. If VBoxSVC loses track of it (eg, the
+    # GitHub Actions runner killing a timed-out step's process tree), 'dhcpserver remove' no longer stops it, and one
+    # leaked process accumulates on the build server per run. Kill any process still serving the interface.
+    print("Killing any leftover DHCP server process on: " + VIRTUAL_BOX_HOSTONLYIFS)
+    # Ignore return code as it's OK if there's no such process
+    run_command(
+        [
+            "pkill",
+            "--full",
+            "--exact",
+            "^/usr/lib/virtualbox/VBoxNetDHCP --comment HostInterfaceNetworking-"
+            + VIRTUAL_BOX_HOSTONLYIFS
+            + " .*",
+        ],
+        encoding="utf-8",
+    )
+
+
 def perform_vdi_sync(src, dst):
     """
-    Attempt to sync VDI files using blocksync-fast first, fall back to rsync if it fails.
-    Because if the files are almost the same, it will be much faster.
-
-    But if blocksync-fast is not available
-
+    Attempt to sync VDI files using blocksync-fast first, because if the files are almost the same, it will be much
+    faster. Falls back to rsync if blocksync-fast is not available, or if it fails.
 
     Returns True if successful, False otherwise.
     """
@@ -67,10 +87,16 @@ def perform_vdi_sync(src, dst):
         process = run_command(["blocksync-fast", "--src", src, "--dst", dst, "--force"])
         if process.returncode == 0:
             return True
-    else:
-        process = run_command(["rsync", "-aP", src, dst])
-        if process.returncode == 0:
-            return True
+        print(
+            "blocksync-fast failed to sync "
+            + src
+            + " to "
+            + dst
+            + ", falling back to rsync"
+        )
+    process = run_command(["rsync", "-aP", src, dst])
+    if process.returncode == 0:
+        return True
     print("Failed to sync " + src + " to " + dst)
     return False
 
@@ -81,6 +107,8 @@ def initialize_vms(hd_key_list, machine_key_list):
         print("Cannot find: " + HOST_SHARED_FOLDER)
         print("First create it with: sudo mkdir " + HOST_SHARED_FOLDER)
         exit()
+
+    kill_orphaned_dhcp_server()
 
     print("Removing host-only interface: " + VIRTUAL_BOX_HOSTONLYIFS)
     remove_hostonlyif_cmd_list = [
@@ -185,6 +213,101 @@ def detach_hds(vm_name, hd_to_detach, replace_with="none"):
             continue
 
 
+def get_vm_uuids(vm_name):
+    """Returns the UUIDs of all registered VirtualBox VMs with the given name (there may be more than one)."""
+    process = subprocess.run(
+        ["VBoxManage", "list", "vms"], capture_output=True, encoding="utf-8"
+    )
+    uuids = []
+    # Each line has the format: "VM name" {uuid}
+    for line in process.stdout.splitlines():
+        name, _, uuid = line.rpartition(" ")
+        if name == '"' + vm_name + '"':
+            uuids.append(uuid.strip("{}"))
+    return uuids
+
+
+def remove_orphaned_vm_folder(vm_name) -> bool:
+    """Deletes the settings folder of one of the test suite's own VMs, when the VM is no longer registered.
+
+    Deletion is deliberately conservative. The folder is only deleted if every check below passes, otherwise it's left
+    alone and the reason is printed. Returns True only if the folder was deleted.
+    """
+    # Only ever consider the test suite's own VMs, with a name that can't be used to escape the group folder.
+    if vm_name not in MACHINE_DICT.keys():
+        print("Not removing folder for " + vm_name + ": not a test suite VM")
+        return False
+    if vm_name in ("", ".", "..") or "/" in vm_name or "\0" in vm_name:
+        print("Not removing folder for " + vm_name + ": unsafe VM name")
+        return False
+
+    group_folder = os.path.realpath(VIRTUAL_BOX_VM_GROUP_FOLDER)
+    vm_folder = os.path.join(VIRTUAL_BOX_VM_GROUP_FOLDER, vm_name)
+    if not os.path.lexists(vm_folder):
+        return False
+    # The folder must be a real directory (not a symlink) located directly within the group folder.
+    if os.path.islink(vm_folder) or not os.path.isdir(vm_folder):
+        print("Not removing " + vm_folder + ": not a regular directory")
+        return False
+    if os.path.dirname(os.path.realpath(vm_folder)) != group_folder:
+        print("Not removing " + vm_folder + ": not directly within " + group_folder)
+        return False
+
+    # Never delete the folder of a VM that's still registered with VirtualBox.
+    if len(get_vm_uuids(vm_name)) > 0:
+        print("Not removing " + vm_folder + ": VM is still registered with VirtualBox")
+        return False
+
+    # The settings file must exist and have been written by this script, as confirmed by the VM's description.
+    vbox_file = os.path.join(vm_folder, vm_name + ".vbox")
+    if os.path.islink(vbox_file) or not os.path.isfile(vbox_file):
+        print("Not removing " + vm_folder + ": missing settings file " + vbox_file)
+        return False
+    with open(vbox_file, encoding="utf-8", errors="replace") as f:
+        if VIRTUAL_BOX_VM_DESCRIPTION not in f.read():
+            print(
+                "Not removing "
+                + vm_folder
+                + ": settings file wasn't created by the integration test suite"
+            )
+            return False
+
+    # The folder must only contain files VirtualBox itself creates for a VM (notably, no disk images or snapshots).
+    allowed_files = {
+        vm_name + ".vbox",
+        vm_name + ".vbox-prev",
+        vm_name + ".vbox-tmp",
+        vm_name + ".nvram",
+    }
+    for entry in os.scandir(vm_folder):
+        if entry.is_symlink():
+            print("Not removing " + vm_folder + ": contains symlink " + entry.path)
+            return False
+        if entry.is_file() and entry.name in allowed_files:
+            continue
+        if entry.is_dir() and entry.name == "Logs":
+            for log_entry in os.scandir(entry.path):
+                if (
+                    log_entry.is_symlink()
+                    or not log_entry.is_file()
+                    or not log_entry.name.startswith("VBox")
+                ):
+                    print(
+                        "Not removing "
+                        + vm_folder
+                        + ": unexpected entry in Logs "
+                        + log_entry.path
+                    )
+                    return False
+            continue
+        print("Not removing " + vm_folder + ": unexpected entry " + entry.path)
+        return False
+
+    print("Removing leftover settings folder of unregistered VM: " + vm_folder)
+    shutil.rmtree(vm_folder)
+    return True
+
+
 def deinitialize_vms(hd_key_list, machine_key_list):
     print(
         "Remove DHCP server associated with host-only interface "
@@ -198,6 +321,7 @@ def deinitialize_vms(hd_key_list, machine_key_list):
         VIRTUAL_BOX_HOSTONLYIFS,
     ]
     run_command(remove_dhcpserver_cmd_list, encoding="utf-8")
+    kill_orphaned_dhcp_server()
 
     print("Remove host-only interface: " + VIRTUAL_BOX_HOSTONLYIFS)
     remove_hostonlyif_cmd_list = [
@@ -212,9 +336,19 @@ def deinitialize_vms(hd_key_list, machine_key_list):
         print("Removing " + vm_name)
         detach_hds(vm_name, hd_key_list)
 
-        # Delete VM
-        delete_vm_cmd_list = ["VBoxManage", "unregistervm", vm_name, "--delete"]
-        run_command(delete_vm_cmd_list, encoding="utf-8")
+        # Delete VM. Unregister by UUID, as there may be multiple VMs registered with the same name (eg, leftovers from
+        # a failed init run), in which case unregistering by name only removes one of them.
+        for vm_uuid in get_vm_uuids(vm_name):
+            # Unregistering fails for a running VM, so power off first (ignoring errors if already powered off)
+            run_command(
+                ["VBoxManage", "controlvm", vm_uuid, "poweroff"], encoding="utf-8"
+            )
+            delete_vm_cmd_list = ["VBoxManage", "unregistervm", vm_uuid, "--delete"]
+            run_command(delete_vm_cmd_list, encoding="utf-8")
+
+        # A VM's settings folder can outlive its registration (eg, a failed init run), which 'unregistervm' above can't
+        # find. A leftover folder causes the next init's 'createvm' to fail with VERR_ALREADY_EXISTS.
+        remove_orphaned_vm_folder(vm_name)
 
         for hd_prefix in MACHINE_DICT[vm_name]["hd_list"]:
             if hd_prefix not in hd_key_list:
@@ -405,22 +539,24 @@ def create_vm(vm_name, hd_to_attach) -> bool:
         vm_name,
         "--ostype",
         "Windows10_64",
+        # Create the VM directly within the group (and therefore its folder). Previously the VM was created at the top
+        # level then moved into the group with `modifyvm --groups`, but if the move failed (eg, VERR_ALREADY_EXISTS
+        # due to a leftover folder) the VM remained registered at the top level outside the group, and accumulated
+        # duplicate same-named VMs over repeated init runs.
+        "--groups",
+        "/" + VIRTUAL_BOX_VM_GROUP,
         "--register",
     ]
     process = run_command(create_vm_cmd_list, encoding="utf-8")
     if process.returncode != 0:
-        return False
-
-    # Add to group
-    group_cmd_list = [
-        "VBoxManage",
-        "modifyvm",
-        vm_name,
-        "--groups",
-        "/Rescuezilla.Integration.Suite",
-    ]
-    process = run_command(group_cmd_list, encoding="utf-8")
-    if process.returncode != 0:
+        print(
+            "ERROR: Failed to create virtual machine "
+            + vm_name
+            + ". If the error above is VERR_ALREADY_EXISTS, a leftover settings folder from a previous run likely"
+            " exists in "
+            + VIRTUAL_BOX_VM_GROUP_FOLDER
+            + " (running 'deinit' removes it). Not creating any further VMs."
+        )
         return False
 
     # Set memory and network
@@ -443,7 +579,7 @@ def create_vm(vm_name, hd_to_attach) -> bool:
         "--nic1",
         "nat",
         "--description",
-        "VM created by Rescuezilla's Integration Test Suite script.",
+        VIRTUAL_BOX_VM_DESCRIPTION,
     ]
     process = run_command(memory_network_cmd_list, encoding="utf-8")
     if process.returncode != 0:
@@ -637,12 +773,18 @@ def stop_vms(machine_key_list) -> bool:
         run_command(shutdown_vm_cmd_list, encoding="utf-8")
         has_shutdown = False
         # Number of 1 second ticks waiting for the ACPI shutdown to take effect before hard poweroff.
-        timeout_ticks = 60
+        timeout_ticks = 180
+        # Windows ignores the ACPI power button until it has finished booting, which can be long after its query
+        # server responds to 'check' (as that's a service started early during boot). So repeat the power button
+        # press periodically rather than hard powering off a VM that only missed a press sent too early. The
+        # interval is long enough to avoid being interpreted as rapid repeated presses.
+        resend_interval_ticks = 15
         print(
             "Waiting for ACPI shutdown to complete. Will forcing VM to power off in: ",
             end="",
         )
         sys.stdout.flush()
+        elapsed_ticks = 0
         while timeout_ticks > 0:
             print(str(timeout_ticks) + " ", end="")
             sys.stdout.flush()
@@ -651,7 +793,16 @@ def stop_vms(machine_key_list) -> bool:
                 break
             else:
                 timeout_ticks = timeout_ticks - 1
+                elapsed_ticks = elapsed_ticks + 1
                 sleep(1)
+                if elapsed_ticks % resend_interval_ticks == 0 and timeout_ticks > 0:
+                    print("(resending ACPI shutdown) ", end="")
+                    sys.stdout.flush()
+                    subprocess.run(
+                        shutdown_vm_cmd_list,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
         print()
         if not has_shutdown:
             print("\nSending poweroff to " + vm_name + "\n")
@@ -826,6 +977,15 @@ def handle_command(args):
     elif args.command == "listip":
         for vm_key in machine_key_list:
             print(MACHINE_DICT[vm_key]["ip"])
+    elif args.command == "listguest":
+        for guest_key in GUEST_DICT.keys():
+            print(guest_key)
+    elif args.command == "guest":
+        if args.name not in GUEST_DICT.keys():
+            print("Unknown guest: " + args.name, file=sys.stderr)
+            print("Known guests: " + ", ".join(GUEST_DICT.keys()), file=sys.stderr)
+            _exit(False)
+        print(GUEST_DICT[args.name][args.field])
     elif args.command == "deinit":
         deinitialize_vms(hd_key_list, machine_key_list)
     elif args.command == "reset":
@@ -913,6 +1073,12 @@ def main():
             "help": "List IP addresses configured for VirtualBox HDs",
             "vm_help": "List IP addresses associated with specific machine(s)",
         },
+        "listguest": {
+            "help": "List the guest operating systems (pre-configured OS VDI images) that the tests boot, backup and restore",
+        },
+        "guest": {
+            "help": "Print a property of a guest operating system listed by 'listguest'",
+        },
         "init": {
             "help": "Create a large number of VirtualBox VMs and blank drives. Note: this replaces network interface vboxnet0",
             "vm_help": "Initialize specific machine(s)",
@@ -992,6 +1158,18 @@ def main():
                 help=command_dict[command_key]["hd_help"],
                 default="all",
             )
+    parser_dict["guest"].add_argument(
+        "--name",
+        help="Guest name, as listed by 'listguest'",
+        type=str,
+        required=True,
+    )
+    parser_dict["guest"].add_argument(
+        "--field",
+        help="Property to print: the VM the guest runs on, or the string its query server returns once booted",
+        choices=["vm", "boot_check"],
+        required=True,
+    )
     parser_dict["commit"].add_argument(
         "--force",
         help="Confirm overwrite the pre-configured OS VDI image(s)",

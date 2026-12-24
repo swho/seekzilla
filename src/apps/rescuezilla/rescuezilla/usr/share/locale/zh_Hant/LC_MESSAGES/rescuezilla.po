@@ -2566,3 +2566,6 @@ msgstr "磁碟機已改名：分割區已對應"
 
 msgid "Saved when this drive was named {old}; it is now {new}. Partitions are matched by partition number and partition ID; a partition that does not match is saved as a full copy."
 msgstr "備份時這顆磁碟機叫 {old}，現在叫 {new}。已依分割區編號與分割區 ID 對應；對不上的分割區會完整儲存。"
+
+msgid "Could not save some hardware information (the backup continues):"
+msgstr "有部分硬體資訊無法儲存（備份會繼續）："

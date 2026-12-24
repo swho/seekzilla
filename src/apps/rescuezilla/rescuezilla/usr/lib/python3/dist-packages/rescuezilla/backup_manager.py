@@ -392,6 +392,7 @@ def spawn_backup_pipeline(
             stderr=subprocess.PIPE,
             env=env,
             encoding="utf-8",
+            errors="replace",
         )
         p_comp = subprocess.Popen(
             compression_cmd_list,
@@ -400,6 +401,7 @@ def spawn_backup_pipeline(
             stderr=comp_stderr_file,
             env=env,
             encoding="utf-8",
+            errors="replace",
         )
         # Close parent's copy of p_partclone.stdout immediately so p_partclone
         # receives SIGPIPE instead of deadlocking if p_comp exits early!
@@ -411,6 +413,7 @@ def spawn_backup_pipeline(
             stderr=split_stderr_file,
             env=env,
             encoding="utf-8",
+            errors="replace",
         )
         # Close parent's copy of p_comp.stdout immediately so p_comp receives
         # SIGPIPE instead of deadlocking if p_split exits early (e.g. disk full)!
@@ -1021,10 +1024,9 @@ class BackupManager:
         else:
             env = os.environ.copy()
         flat_command_string = Utility.print_cli_friendly(short_description, [cmd_list])
+        # Captured as bytes, like Utility.run: the saved file must hold the command's exact output.
         proc = subprocess.Popen(
             cmd_list,
-            encoding="utf-8",
-            errors="replace",
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=env,
@@ -1159,8 +1161,12 @@ class BackupManager:
             raise _BackupCancelledError()
 
         completed = subprocess.CompletedProcess(
-            cmd_list, proc.returncode, stdout_data, stderr_data
+            cmd_list,
+            proc.returncode,
+            Utility.decode_output(stdout_data),
+            Utility.decode_output(stderr_data),
         )
+        completed.stdout_bytes = stdout_data
         logging_output = (
             short_description
             + ": "
@@ -1179,8 +1185,8 @@ class BackupManager:
             logger.write(logging_output)
 
         if output_filepath is not None:
-            with open(output_filepath, "a+") as filehandle:
-                filehandle.write("%s" % completed.stdout)
+            with open(output_filepath, "ab") as filehandle:
+                filehandle.write(completed.stdout_bytes)
                 filehandle.flush()
 
         fail_description = (
@@ -1650,6 +1656,28 @@ class BackupManager:
             )
         return to_return
 
+    def _note_informational_failure(self, process, flat_command_string):
+        # Hardware and firmware info (lshw, dmidecode, lspci, efibootmgr) is saved for reference only: a restore
+        # never needs it. Clonezilla doesn't check these commands at all, so a failure (eg, lspci on a board with no
+        # PCI bus, or efibootmgr when firmware variables can't be read) is noted in the summary, not fatal. Utility.run
+        # has already logged the full output, so the summary gets only the command, exit code and end of stderr.
+        stderr_tail = "\n".join(process.stderr.strip().splitlines()[-3:])
+        note = "{} (exit code {})".format(
+            flat_command_string.strip(), process.returncode
+        )
+        if stderr_tail:
+            note += ":\n" + stderr_tail
+        with self.summary_message_lock:
+            if not self.informational_failure_noted:
+                self.summary_message += (
+                    _(
+                        "Could not save some hardware information (the backup continues):"
+                    )
+                    + "\n"
+                )
+                self.informational_failure_noted = True
+            self.summary_message += note + "\n"
+
     def do_backup(self):
         self._start_watchdog()
         try:
@@ -1668,6 +1696,7 @@ class BackupManager:
         pp = pprint.PrettyPrinter(indent=4)
         pp.pprint(self.partitions_to_backup)
         self.at_least_one_non_fatal_error = False
+        self.informational_failure_noted = False
         self.failed_partition_count = 0
         self.succeeded_partition_count = 0
         self.failed_partition_details = []
@@ -1734,7 +1763,7 @@ class BackupManager:
         short_selected_device_node = re.sub("/dev/", "", self.selected_drive_key)
         enduser_date = datetime.today().strftime("%Y-%m-%d-%H%M")
         clonezilla_img_filepath = os.path.join(self.dest_dir, "clonezilla-img")
-        with open(clonezilla_img_filepath, "w") as filehandle:
+        with open(clonezilla_img_filepath, "w", encoding="utf-8") as filehandle:
             try:
                 output = (
                     "This image was saved by Rescuezilla at "
@@ -1760,9 +1789,10 @@ class BackupManager:
         # Backup RAID information (Clonezilla's dump_software_raid_info_if_exists function)
         original_proc_mdstat_filepath = "/proc/mdstat"
         if os.path.isfile(original_proc_mdstat_filepath):
-            proc_mdstat_string = Utility.read_file_into_string(
-                original_proc_mdstat_filepath
-            )
+            # Read once as bytes: decoded only for parsing, and saved unaltered below.
+            with open(original_proc_mdstat_filepath, "rb") as filehandle:
+                proc_mdstat_bytes = filehandle.read()
+            proc_mdstat_string = Utility.decode_output(proc_mdstat_bytes)
             proc_mdstat_dict = ProcMdstat.parse_proc_mdstat_string(proc_mdstat_string)
             if len(proc_mdstat_dict.keys()) > 0:
                 # Copy the mdstat file to the destination disk, as CLonezilla
@@ -1771,8 +1801,8 @@ class BackupManager:
                     msg1=_("Saving: {file}").format(file=copied_proc_mdstat_filepath),
                     msg2="",
                 )
-                with open(copied_proc_mdstat_filepath, "w") as filehandle:
-                    filehandle.write(proc_mdstat_string)
+                with open(copied_proc_mdstat_filepath, "wb") as filehandle:
+                    filehandle.write(proc_mdstat_bytes)
                     filehandle.flush()
                 # Save mdadm.conf
                 mdadm_conf_filepath = os.path.join(self.dest_dir, "mdadm.conf")
@@ -1836,7 +1866,7 @@ class BackupManager:
                 self.ui_manager.display_status(
                     msg1=_("Saving: {file}").format(file=backup_notes_filepath), msg2=""
                 )
-                with open(backup_notes_filepath, "w") as filehandle:
+                with open(backup_notes_filepath, "w", encoding="utf-8") as filehandle:
                     filehandle.write(self.backup_notes)
                     filehandle.flush()
 
@@ -1901,20 +1931,13 @@ class BackupManager:
                 logger=self.logger,
             )
             if process.returncode != 0:
-                with self.summary_message_lock:
-                    self.summary_message += failed_message
-                self.ui_manager.completed_operation(
-                    callable_fn=self.completed_backup,
-                    succeeded=False,
-                    message=failed_message,
-                )
-                return False, failed_message
+                self._note_informational_failure(process, flat_command_string)
 
             info_dmi_txt_filepath = os.path.join(self.dest_dir, "Info-dmi.txt")
             self.ui_manager.display_status(
                 msg1=_("Saving: {file}").format(file=info_dmi_txt_filepath), msg2=""
             )
-            with open(info_dmi_txt_filepath, "w") as filehandle:
+            with open(info_dmi_txt_filepath, "w", encoding="utf-8") as filehandle:
                 filehandle.write(
                     "# This image was saved from this machine with DMI info at "
                     + enduser_date
@@ -1929,17 +1952,10 @@ class BackupManager:
                 logger=self.logger,
             )
             if process.returncode != 0:
-                with self.summary_message_lock:
-                    self.summary_message += failed_message
-                self.ui_manager.completed_operation(
-                    callable_fn=self.completed_backup,
-                    succeeded=False,
-                    message=failed_message,
-                )
-                return False, failed_message
+                self._note_informational_failure(process, flat_command_string)
 
             info_lspci_filepath = os.path.join(self.dest_dir, "Info-lspci.txt")
-            with open(info_lspci_filepath, "w") as filehandle:
+            with open(info_lspci_filepath, "w", encoding="utf-8") as filehandle:
                 # TODO: Improve datetime format string.
                 filehandle.write(
                     "This image was saved from this machine with PCI info at "
@@ -1957,19 +1973,12 @@ class BackupManager:
                 logger=self.logger,
             )
             if process.returncode != 0:
-                with self.summary_message_lock:
-                    self.summary_message += failed_message
-                self.ui_manager.completed_operation(
-                    callable_fn=self.completed_backup,
-                    succeeded=False,
-                    message=failed_message,
-                )
-                return False, failed_message
+                self._note_informational_failure(process, flat_command_string)
 
             msg_delimiter_star_line = (
                 "*****************************************************."
             )
-            with open(info_lspci_filepath, "a+") as filehandle:
+            with open(info_lspci_filepath, "a+", encoding="utf-8") as filehandle:
                 filehandle.write(msg_delimiter_star_line + "\n")
                 filehandle.write("'lspci -n' results:\n")
                 filehandle.flush()
@@ -1983,20 +1992,13 @@ class BackupManager:
                 logger=self.logger,
             )
             if process.returncode != 0:
-                with self.summary_message_lock:
-                    self.summary_message += failed_message
-                self.ui_manager.completed_operation(
-                    callable_fn=self.completed_backup,
-                    succeeded=False,
-                    message=failed_message,
-                )
-                return False, failed_message
+                self._note_informational_failure(process, flat_command_string)
 
             info_smart_filepath = os.path.join(self.dest_dir, "Info-smart.txt")
             self.ui_manager.display_status(
                 msg1=_("Saving: {file}").format(file=info_smart_filepath), msg2=""
             )
-            with open(info_smart_filepath, "w") as filehandle:
+            with open(info_smart_filepath, "w", encoding="utf-8") as filehandle:
                 filehandle.write(
                     "This image was saved from this machine with hard drive S.M.A.R.T. info at "
                     + enduser_date
@@ -2020,7 +2022,7 @@ class BackupManager:
             self.ui_manager.display_status(
                 msg1=_("Saving: {file}").format(file=info_os_prober_filepath), msg2=""
             )
-            with open(info_os_prober_filepath, "w") as filehandle:
+            with open(info_os_prober_filepath, "w", encoding="utf-8") as filehandle:
                 filehandle.write(
                     "This OS-related info was saved from this machine with os-prober at "
                     + enduser_date
@@ -2038,7 +2040,7 @@ class BackupManager:
                 self.logger.write(failed_message)
                 # Not considering os-prober exit code as fatal, to match Clonezilla's behavior
 
-            with open(info_os_prober_filepath, "a+") as filehandle:
+            with open(info_os_prober_filepath, "a+", encoding="utf-8") as filehandle:
                 filehandle.write(msg_delimiter_star_line + "\n")
                 filehandle.write(
                     "This Linux boot related info was saved from this machine with linux-boot-prober at "
@@ -2071,7 +2073,7 @@ class BackupManager:
                     "util-linux",
                     "gdisk",
                 ]
-                with open(filepath, "w") as filehandle:
+                with open(filepath, "w", encoding="utf-8") as filehandle:
                     filehandle.write(
                         "Image was saved by these Rescuezilla-related packages:\n "
                     )
@@ -2079,7 +2081,8 @@ class BackupManager:
                         dpkg_process = subprocess.run(
                             ["dpkg", "--status", pkg],
                             capture_output=True,
-                            encoding="UTF-8",
+                            encoding="utf-8",
+                            errors="replace",
                         )
                         if dpkg_process.returncode != 0:
                             continue
@@ -2099,7 +2102,7 @@ class BackupManager:
         self.ui_manager.display_status(
             msg1=_("Saving: {file}").format(file=filepath), msg2=""
         )
-        with open(filepath, "w") as filehandle:
+        with open(filepath, "w", encoding="utf-8") as filehandle:
             i = 0
             for partition_key in self.partitions_to_backup:
                 short_partition_key = re.sub("/dev/", "", partition_key)
@@ -2132,7 +2135,7 @@ class BackupManager:
         self.ui_manager.display_status(
             msg1=_("Saving: {file}").format(file=filepath), msg2=""
         )
-        with open(filepath, "w") as filehandle:
+        with open(filepath, "w", encoding="utf-8") as filehandle:
             filehandle.write("%s\n" % short_selected_device_node)
 
         compact_parted_filepath = os.path.join(
@@ -2194,15 +2197,8 @@ class BackupManager:
                 logger=self.logger,
             )
             if process.returncode != 0:
-                with self.summary_message_lock:
-                    self.summary_message += failed_message
-                self.ui_manager.completed_operation(
-                    callable_fn=self.completed_backup,
-                    succeeded=False,
-                    message=failed_message,
-                )
-                return False, failed_message
-            if self.is_cloning:
+                self._note_informational_failure(process, flat_command_string)
+            elif self.is_cloning:
                 self.metadata_only_image_to_annotate.efi_nvram_dat_absolute_path = (
                     efi_nvram_filepath
                 )
@@ -2385,7 +2381,9 @@ class BackupManager:
                     ),
                     msg2="",
                 )
-                with open(not_creating_hidden_data_info_filepath, "w") as filehandle:
+                with open(
+                    not_creating_hidden_data_info_filepath, "w", encoding="utf-8"
+                ) as filehandle:
                     try:
                         output = (
                             "The hidden data space size ("
@@ -2518,7 +2516,7 @@ class BackupManager:
             return False, failed_message
         else:
             geometry_dict = Sfdisk.parse_sfdisk_show_geometry(process.stdout)
-            with open(filepath, "w") as filehandle:
+            with open(filepath, "w", encoding="utf-8") as filehandle:
                 for key in geometry_dict.keys():
                     output = key + "=" + str(geometry_dict[key])
                     self.logger.write(output)
@@ -2573,7 +2571,9 @@ class BackupManager:
                                 ),
                                 msg2="",
                             )
-                            with open(lvm_vg_dev_list_filepath, "a+") as filehandle:
+                            with open(
+                                lvm_vg_dev_list_filepath, "a+", encoding="utf-8"
+                            ) as filehandle:
                                 if partition_key == vg_dict["pv_name"]:
                                     filehandle.write(
                                         vg_name
@@ -2642,7 +2642,9 @@ class BackupManager:
                             msg2="",
                         )
                         # Append to file
-                        with open(lvm_logv_list_filepath, "a+") as filehandle:
+                        with open(
+                            lvm_logv_list_filepath, "a+", encoding="utf-8"
+                        ) as filehandle:
                             filehandle.write(lv_path + "  " + output + "\n")
 
                         if "lv_dm_path" in lv_dict.keys():
@@ -2711,7 +2713,7 @@ class BackupManager:
         self.ui_manager.display_status(
             msg1=_("Saving: {file}").format(file=filepath), msg2=""
         )
-        with open(filepath, "w") as filehandle:
+        with open(filepath, "w", encoding="utf-8") as filehandle:
             filehandle.write("# <Device name>   <File system>\n")
             filehandle.write(
                 "# The file systems detected below are a combination of several sources. The values may differ from `blkid` and `parted`.\n"
@@ -2903,7 +2905,7 @@ class BackupManager:
                 self.ui_manager.display_status(
                     msg1=_("Saving: {file}").format(file=filepath), msg2=""
                 )
-                with open(filepath, "w") as filehandle:
+                with open(filepath, "w", encoding="utf-8") as filehandle:
                     uuid = ""
                     label = ""
                     if "uuid" in self.partitions_to_backup[partition_key].keys():
@@ -2982,7 +2984,9 @@ class BackupManager:
                             + " is a Windows NTFS boot reserved partition. Writing "
                             + partition_info_filepath
                         )
-                        with open(partition_info_filepath, "w") as filehandle:
+                        with open(
+                            partition_info_filepath, "w", encoding="utf-8"
+                        ) as filehandle:
                             try:
                                 output = "PARTITION_TYPE=Win_boot_reserved\n"
                                 filehandle.write(output)
@@ -3948,7 +3952,7 @@ class BackupManager:
                 sha512sum_output = process.stdout
                 split = sha512sum_output.split("  ")
                 if len(split) == 2:
-                    with open(info_img_id_filepath, "w") as filehandle:
+                    with open(info_img_id_filepath, "w", encoding="utf-8") as filehandle:
                         filehandle.write(
                             "# This checksum is only for identifying the image. Created by the command: sha512sum clonezilla-img\n"
                         )

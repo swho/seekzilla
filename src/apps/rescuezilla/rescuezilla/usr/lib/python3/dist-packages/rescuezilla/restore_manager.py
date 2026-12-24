@@ -20,7 +20,6 @@
 #   along with this program.  If not, see <http://www.gnu.org/licenses/>.
 # ----------------------------------------------------------------------
 import collections
-import fileinput
 import os
 import pathlib
 import re
@@ -617,7 +616,11 @@ class RestoreManager:
                         "sfdisk ", [cat_cmd_list, sfdisk_cmd_list]
                     )
                     self.proc["cat_sfdisk"] = subprocess.Popen(
-                        cat_cmd_list, stdout=subprocess.PIPE, env=env, encoding="utf-8"
+                        cat_cmd_list,
+                        stdout=subprocess.PIPE,
+                        env=env,
+                        encoding="utf-8",
+                        errors="replace",
                     )
                     self.proc["sfdisk"] = subprocess.Popen(
                         sfdisk_cmd_list,
@@ -626,6 +629,7 @@ class RestoreManager:
                         stderr=subprocess.STDOUT,
                         env=env,
                         encoding="utf-8",
+                        errors="replace",
                     )
                     self.proc[
                         "cat_sfdisk"
@@ -1448,6 +1452,7 @@ class RestoreManager:
                             stdout=subprocess.PIPE,
                             env=env,
                             encoding="utf-8",
+                            errors="replace",
                         )
                         restore_stdin_proc_key = "decompression_" + image_key
                         self.proc[restore_stdin_proc_key] = subprocess.Popen(
@@ -1456,13 +1461,14 @@ class RestoreManager:
                             stdout=subprocess.PIPE,
                             env=env,
                             encoding="utf-8",
+                            errors="replace",
                         )
                     """else:
                         flat_command_string = Utility.print_cli_friendly(image_type + " command ",
                                                    [cat_cmd_list, restore_command_list])
                         self.proc['cat_' + image_key] = subprocess.Popen(cat_cmd_list, stdout=subprocess.PIPE,
                                                                          env=env,
-                                                                         encoding='utf-8')
+                                                                         encoding="utf-8", errors="replace")
                         restore_stdin_proc_key = 'cat_' + image_key"""
                     if self.is_cloning:
                         flat_command_string = Utility.print_cli_friendly(
@@ -1475,6 +1481,7 @@ class RestoreManager:
                                 stderr=subprocess.PIPE,
                                 env=env,
                                 encoding="utf-8",
+                                errors="replace",
                             )
                         )
                     else:
@@ -1486,6 +1493,7 @@ class RestoreManager:
                                 stderr=subprocess.PIPE,
                                 env=env,
                                 encoding="utf-8",
+                                errors="replace",
                             )
                         )
 
@@ -2018,6 +2026,7 @@ class RestoreManager:
                     stderr=subprocess.PIPE,
                     env=env,
                     encoding="utf-8",
+                    errors="replace",
                 )
 
                 # Process partclone output. Partclone outputs an update every 3 seconds, so processing the data
@@ -2351,13 +2360,16 @@ class RestoreManager:
         )
         shutil.copy2(input_sfdisk_absolute_path, corrected_sfdisk_path)
         # Fix the secondary GPT partition location if the destination disk is different to the source
-        last_lba_matched = re.compile("^last-lba.*").search
-        sector_size_matched = re.compile("^sector-size.*").search
-        with fileinput.FileInput(corrected_sfdisk_path, inplace=True) as file:
-            for line in file:
-                if not last_lba_matched(line) and not sector_size_matched(line):
-                    # Write line to file
-                    print(line, end="")
+        # Filtered as bytes: a partition name in the file need not be valid UTF-8, and decoding it would fail after
+        # the destination's partition table was already zapped.
+        with open(corrected_sfdisk_path, "rb") as f:
+            lines = f.readlines()
+        with open(corrected_sfdisk_path, "wb") as f:
+            for line in lines:
+                if not line.startswith(b"last-lba") and not line.startswith(
+                    b"sector-size"
+                ):
+                    f.write(line)
         return corrected_sfdisk_path
 
     def check_all_target_block_devices_exist(self):
