@@ -10,22 +10,31 @@ SeekZilla 是以 [Rescuezilla](https://github.com/rescuezilla/rescuezilla) 為�
 
 ---
 
-## 目前版本：v2.4.4
+## 目前版本：v2.4.5
 
 | 項目 | 內容 |
 |---|---|
-| 標籤 | `2.7.0-seekzilla-v2.4.4`（commit `f317d2d6`） |
-| ISO 檔名 | `seekzilla-2.7.0-v2.4.4.amd64.noble.iso`（Ubuntu 24.04 Noble，64 位元，約 1.6 GB） |
-| ISO SHA-256 | `0eeb2c9c3b70dddf2c6510a9f689aeb9eef8df1ab16790b208ac3219b9598539` |
-| 桌面版 Browser | `seekzilla-browser-v2.4.4.tar.gz`（在一般 Linux 桌面上瀏覽備份；ISO 內已內建） |
-| Browser SHA-256 | `686bd4ffc6199fd6c29b36e67c2ae0a649e3db01d2325a12be259d96922ab03b` |
+| 標籤 | `2.7.0-seekzilla-v2.4.5`（commit `ce762383`） |
+| ISO 檔名 | `seekzilla-2.7.0-v2.4.5.amd64.noble.iso`（Ubuntu 24.04 Noble，64 位元，約 1.6 GB） |
+| ISO SHA-256 | `2bdf01fbcdc0f4566a74f37f6f99fbb755409909a5ebab4b391bb8f451ed87d8` |
+| 桌面版 Browser | `seekzilla-browser-v2.4.5.tar.gz`（在一般 Linux 桌面上瀏覽備份；ISO 內已內建） |
+| Browser SHA-256 | `3f5a37da4be339b4ffcae49a3d617c65555c0d16f31a50c1046d38ff2a2ebe28` |
 | 下載 | [GitHub Releases](https://github.com/swho/seekzilla/releases) |
 | 預設語言 | 繁體中文（開機選單也可改選其他語言） |
 
 ISO 可以直接複製到 [Ventoy](https://www.ventoy.net/) 隨身碟開機，也可以用任何 ISO 燒錄工具寫入 USB。自行建置請見下方〈[從原始碼建置](#從原始碼建置)〉。
 
+> **有 Btrfs 分割區的使用者請更新到 v2.4.5。** 之前的版本（以及使用同一版 partclone 的 Rescuezilla 2.6.2）備份 Btrfs 時，映像可能不完整：還原後可能缺少整個資料夾，或無法掛載，但備份、驗證與還原都顯示成功。NTFS、FAT、ext4 等不受影響。
+>
+> 使用較久的 Btrfs，也可能在備份途中失敗，日誌顯示 `partclone: exit code 1`；v2.4.5 一併修正。
+>
+> 跨多個分割區或多顆磁碟的 Btrfs 影響更大：舊版的備份無法還原，請用 v2.4.5 重新備份。
+>
+> 其他 Btrfs 請用 v2.4.5 再備份一次，**做差異備份就可以**：缺少的部分會存進這次的差異，所以第一次的差異會比平常大。舊的完整備份要保留（它是基準）；舊的時間點不會因此補齊。之後不要再用舊版 ISO 備份 Btrfs。
+
 ### v2.4 之後的更新
 
+- **v2.4.5**：修正 Btrfs 映像不完整的問題；支援跨多個分割區或磁碟的 Btrfs；還原 Btrfs、XFS 後不再誤報「調整分割區大小失敗」；併入官方 Rescuezilla 在 2.6.2 之後的更新（硬體資訊工具失敗、分割區名稱含無效文字時，備份不再中斷）。
 - **v2.4.4**：SeekZilla Browser 從 NTFS 備份還原檔案時，依照檔案在磁碟上的順序讀取。備份放在 USB 硬碟、還原 109,548 個檔案（21.4 GB）的實測，由 335 秒降為 171 秒，結果逐檔相同。
 - **v2.4.3**：Browser 視窗不再超出筆電螢幕；FAT 分割區的檔案時間改用當地時區。
 - **v2.4.2**：備份與差異比對加速；依螢幕像素密度放大文字；備份名稱使用當地時間。
@@ -123,6 +132,8 @@ ISO 可以直接複製到 [Ventoy](https://www.ventoy.net/) 隨身碟開機，�
 ## 已知限制
 
 - 同一份母片部署的電腦、或整顆複製出來的磁碟，檔案系統 UUID 相同，會被當成同一顆磁碟的備份集；目前沒有比對磁碟序號。
+- 跨多個分割區或磁碟的 Btrfs：所有成員要一起備份、一起還原；還原到另一顆磁碟後，請先拔掉原本的磁碟再開機。SeekZilla Browser 不能瀏覽這種備份。
+- v2.4.4 以前備份的 Btrfs，若檔案系統結構的第一份複本沒有存進映像，SeekZilla Browser 會無法開啟（顯示 fsid 不符），即使第二份複本完整。
 - 沒有 `.rzidx` 的舊映像無法事先檢查是否被截斷，要到還原時才會被擋下。
 - 時間軸依資料夾名稱中的時間排序；在第 5 步手動輸入較舊的時間，該點就會排在較舊的位置。
 - 無法建索引的舊備份（bzip2 / lz4 / xz 壓縮、partclone.dd、ntfsclone）只能做完整備份。
@@ -130,19 +141,23 @@ ISO 可以直接複製到 [Ventoy](https://www.ventoy.net/) 隨身碟開機，�
 
 ---
 
-## v2.4.4 如何驗證
+## v2.4.5 如何驗證
 
 | 項目 | 結果 |
 |---|---|
-| 單元測試（Ubuntu Noble Docker） | 478 個測試通過（2 個需要 cairo 的測試在容器中略過） |
-| SeekZilla Browser 測試 | 256 個測試通過 |
-| 靜態檢查 | `ruff --select F` 無錯誤 |
-| 發布前獨立審查 | Gemini 4 Hydrogen Medium 唯讀審查：無 Blocker；確認成立的問題已修正並加上回歸測試 |
-| 真實備份的新舊版比較 | 從 USB 硬碟上的差異備份還原 109,548 個檔案，新舊兩版的內容（SHA-256）、大小、時間與權限都相同 |
-| VMware：真實 NTFS（整合測試 ISO，ISO 內程式與 commit 逐檔相同） | 用真實的 `partclone.ntfs` 對四種格式（叢集 512 B、4 KB、64 KB，以及 4 KB 磁區）做完整與差異備份，內容包含零散、壓縮、稀疏與硬連結檔案；還原後逐檔相符，還原途中同時瀏覽也相同 |
-| VMware：先前版本的項目 | 差異備份與磁碟改名、還原資料流與原分割區相同、1920×1200 與 1280×800 的 Browser 視窗、FAT 檔案時間，全部通過 |
+| 單元測試（Ubuntu Noble Docker） | 499 個測試通過（2 個需要 cairo 的測試在容器中略過） |
+| SeekZilla Browser | 程式與 v2.4.4 完全相同；256 個測試通過 |
+| 靜態檢查 | `ruff` 無錯誤 |
+| 發布前獨立審查 | Gemini 4 Hydrogen Medium 唯讀審查三次：確認成立的問題已修正 |
+| VMware：真實 Btrfs（整合測試 ISO，ISO 內程式與 commit 逐檔相同） | 11 種由 Linux 核心寫出的磁碟區：30 個快照（新舊兩種格式）、斷電後的 tree log、刪到一半的子磁區、quota、DUP、mixed、舊式空間快取、4K 節點、單碟 RAID0、SHA-256 校驗。備份還原後 `btrfs check --check-data-csum` 無錯誤、可寫入掛載，比對的檔案全部相符（三種含大量快照的磁碟區比對其中 3 個子磁區） |
+| VMware：舊的完整備份＋新的差異備份 | v2.4.4 的程式做基準、v2.4.5 做差異：14,125 個檔案全部相符。另外用一份單獨還原後無法掛載的舊基準，內容不變只做一次差異，還原後 3,600 個檔案全部相符 |
+| VMware：跨多個分割區的 Btrfs | 2 到 4 個分割區，single、DUP、RAID0、RAID1、RAID10、RAID5、RAID6：全部成員還原後 `btrfs check` 與 `scrub` 無錯誤，10,290 個檔案全部相符。另在 app 中整顆磁碟備份 → 驗證 → 還原，4,000 個檔案相符 |
+| VMware：備份途中失敗（exit code 1） | 重現實機上的錯誤：v2.4.4 失敗，v2.4.5 備份成功，還原後檔案全部相符 |
+| VMware：損壞的 Btrfs | 檔案系統結構讀不到時，備份以錯誤訊息結束，不會留下看似正常的映像；使用救援選項仍可備份 |
+| VMware：官方更新 | `lspci` 與 `efibootmgr` 失敗時備份照常完成；分割區名稱含無效 UTF-8 的磁碟，備份 → 驗證 → 還原後名稱與檔案都相同 |
+| VMware：先前版本的項目 | 四種 NTFS 格式的完整與差異備份、磁碟改名、還原資料流與原分割區相同、1920×1200 與 1280×800 的 Browser 視窗，全部通過 |
 | VMware：備份集與刪除時間點（在 v2.4 測試，之後的版本沒有重跑） | 用真實 `partclone` 依序做完整 → 差異 → 完整 → 差異四次備份；擷取本頁的備份／還原／驗證／Browser 畫面；刪除差異點；刪除初始完整備份並由 F2 遞補；再用 Browser 從遞補後的差異點還原兩個分割區（FAT、Btrfs），檔案 SHA-256 全部相符 |
-| Release ISO | 從標籤建置；不含 `openssh-server` 與測試用 SSH 金鑰；程式檔與標籤逐檔相同；QEMU 開機進到歡迎畫面並開啟 Browser |
+| Release ISO | 從標籤建置；不含 `openssh-server` 與測試用 SSH 金鑰；程式檔與標籤逐檔相同；內含修正後的 `partclone.btrfs`；QEMU 開機進到歡迎畫面並開啟 Browser |
 
 ---
 
