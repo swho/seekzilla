@@ -1,5 +1,7 @@
 # ----------------------------------------------------------------------
 #   Copyright (C) 2019-2025 Rescuezilla.com <rescuezilla@gmail.com>
+#   Modified 2026-12-25 (Community Fork, SeekZilla v2.4.6): separate log for
+#   each drive while several drives are backed up at the same time.
 # ----------------------------------------------------------------------
 #   This program is free software: you can redistribute it and/or modify
 #   it under the terms of the GNU General Public License as published by
