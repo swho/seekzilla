@@ -14,7 +14,7 @@ SeekZilla 是以 [Rescuezilla](https://github.com/rescuezilla/rescuezilla) 為�
 
 | 項目 | 內容 |
 |---|---|
-| 標籤 | `2.7.0-seekzilla-v2.4.6`（commit `d623fd2f`） |
+| 標籤 | `2.7.0-seekzilla-v2.4.6`（commit `0cc9baa6`） |
 | ISO 檔名 | `seekzilla-2.7.0-v2.4.6.amd64.noble.iso`（Ubuntu 24.04 Noble，64 位元，約 1.6 GB） |
 | ISO SHA-256 | `3ceac1db147862fcad161f3050bf1bf33cf8e516cd6ea0556d32039f1809f918` |
 | 桌面版 Browser | `seekzilla-browser-v2.4.6.tar.gz`（在一般 Linux 桌面上瀏覽備份；ISO 內已內建） |
@@ -218,7 +218,7 @@ python3 /usr/lib/python3/dist-packages/rescuezilla/diff_synthesizer.py merge \
 
 ## 從原始碼建置
 
-主要開發分支是 `feature/seekable-index`，每個發布版本都有對應的 `2.7.0-seekzilla-vX.Y` 標籤。建置環境與步驟見 [`docs/build_instructions/BUILD.ISO.IMAGE.md`](docs/build_instructions/BUILD.ISO.IMAGE.md)（`make noble` 產生 Ubuntu 24.04 版本的 ISO）。
+主線是 `main`，每個發布版本都有對應的 `2.7.0-seekzilla-vX.Y` 標籤。SeekZilla 獨立維護，不跟著官方分支同步；官方的改動用 `src/scripts/check-official.sh` 查看，需要的才個別採用。建置環境與步驟見 [`docs/build_instructions/BUILD.ISO.IMAGE.md`](docs/build_instructions/BUILD.ISO.IMAGE.md)（`make noble` 產生 Ubuntu 24.04 版本的 ISO）。
 
 ---
 

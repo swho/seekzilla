@@ -23,7 +23,21 @@ In full compliance with the upstream **GNU General Public License v3.0 or later
   from this fork, GPLv3 requires making the corresponding complete source code
   available under GPLv3 (keeping your GitHub fork public satisfies this).
 
-## Summary of Modifications (`feature/seekable-index`)
+## Relation to Official Rescuezilla
+
+- Since 2026-12-25 SeekZilla is maintained on its own `main` branch (before:
+  `feature/seekable-index`). Official branches are no longer merged.
+- `src/scripts/check-official.sh` lists the official commits made since the last
+  look; `src/scripts/official-reviewed.txt` holds the last official commit that
+  was looked at. Wanted changes are taken one by one with `git cherry-pick -x`,
+  which keeps the original author.
+- The official history up to `9977c32f` is included, except `c7d73de8`, which only
+  changes the official GitHub Actions build. The commits after it, never published
+  before, therefore have new ids; their content, authors and dates are the same.
+  v2.4.5 is `5e01129d` (was `ce762383`) and v2.4.6 is `0cc9baa6` (was `d623fd2f`).
+  Test images named below were built from the old ids.
+
+## Summary of Modifications (`main`)
 
 1. **Added `seekable_compressor.py`** (`src/apps/rescuezilla/rescuezilla/usr/lib/python3/dist-packages/rescuezilla/seekable_compressor.py`):
    - Parallel multi-frame compressor supporting `gzip` (RFC 1952 concatenated
@@ -198,7 +212,7 @@ In full compliance with the upstream **GNU General Public License v3.0 or later
 
 ## Current Verification Status
 
-- **Verified (`v2.4.6`, tag `2.7.0-seekzilla-v2.4.6` on `feature/seekable-index`)**:
+- **Verified (`v2.4.6`, tag `2.7.0-seekzilla-v2.4.6` on `main`)**:
   - Ubuntu 24.04 Noble Docker (`Python 3.12`): 539 tests, 3 skipped (tools missing in the container; the Btrfs reader was compared with `btrfs inspect-internal dump-super` on the host); `ruff --select F` clean. `rescuezilla_browser` is identical to v2.4.4 and v2.4.5.
   - Two independent read-only reviews (Gemini 4 Hydrogen Medium): no blocker. Fixed: division by zero on a damaged NTFS boot sector, a compressed Full used as the estimate for an uncompressed one, the newest differential of another folder suggested for deletion, unbounded NTFS fixup count.
   - VMware, integration-test ISO of commit `d623fd2f` (package files identical to the commit), 4 GB of memory, real wizard: two Full and two differential backups at the same time, all four points verified, one drive changed and restored from its differential (45 files equal). Cancel while both drives were copied: ended after 2 s, no process left, both points without the completion marker, the Full points still usable as a base. A destination that is too small: question before the start, then the reason in the summary.
@@ -208,7 +222,7 @@ In full compliance with the upstream **GNU General Public License v3.0 or later
   - Release ISO SHA-256: `3ceac1db147862fcad161f3050bf1bf33cf8e516cd6ea0556d32039f1809f918`; Browser package SHA-256: `d860207afba70244dea11f62e456ce3a3e8506db0bfd4eec146f191f30c1c753`. Release ISO: no `openssh-server`, no test keys, program files identical to the tag, boots in QEMU to the welcome page and opens the Browser.
   - Not covered: a simultaneous backup of two real drives, a real hard disk as the destination, three or more drives at once, the quality of the estimates on many real backup folders.
 
-- **Verified (`v2.4.5`, tag `2.7.0-seekzilla-v2.4.5` on `feature/seekable-index`)**:
+- **Verified (`v2.4.5`, tag `2.7.0-seekzilla-v2.4.5` on `main`)**:
   - Ubuntu 24.04 Noble Docker (`Python 3.12`): 499 tests passing (2 skipped); `ruff@0.17.6 check` with the repository rules clean. `rescuezilla_browser` is identical to v2.4.4; its 256 tests pass.
   - Three independent read-only reviews (Gemini 4 Hydrogen Medium) of the Btrfs patch, the last one also of the resize step. Fixed: endless recursion on a tree block with the wrong level, unchecked result of the root tree search. Checked and not changed: DUP extents above 64 KiB (each copy is contiguous; covered by a test).
   - VMware, integration-test ISO of commit `ce762383` (package files identical to the commit), using the `partclone.btrfs` of the ISO on volumes written by the kernel: 30 snapshots (block-group-tree with zstd, and the legacy format), tree logs of several subvolumes after a simulated power loss, a half-deleted snapshot, quota, DUP data, mixed, space cache v1, 4 KiB nodes, single-device RAID0, SHA-256 checksums. After the restore: `btrfs check --check-data-csum` clean, writable mount, compared files equal (three subvolumes on the four large volumes, all subvolumes on the others).
