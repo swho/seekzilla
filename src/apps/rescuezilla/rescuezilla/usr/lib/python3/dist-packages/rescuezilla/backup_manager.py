@@ -453,6 +453,9 @@ SEEKABLE_COMPRESSOR_STATS_PREFIX = "[seekable_compressor]"
 # partition does not need the destination drive's dirty data to be flushed;
 # wait at most this long for the (global) sync around that mount/umount.
 BOOT_RESERVED_CHECK_SYNC_SECONDS = 30
+# v2.4.6: while another drive is copied at the same time, that sync would only
+# wait for the data of the other drive.
+SIMULTANEOUS_CHECK_SYNC_SECONDS = 1
 # Windows Boot Reserved partitions ("System Reserved" / "Recovery") are small;
 # never spend time mounting/unmounting huge (>10 GiB) NTFS data/OS partitions
 # just to look for /Boot/bootmgr/BOOTSECT.BAK.
@@ -4244,9 +4247,14 @@ class BackupManager:
                   success), and finally whether the partition is a Windows Boot Reserved partition
         """
         is_windows_reserved = False
+        sync_seconds = (
+            BOOT_RESERVED_CHECK_SYNC_SECONDS
+            if self._group is None
+            else SIMULTANEOUS_CHECK_SYNC_SECONDS
+        )
         if not os.path.exists(mount_point) and not os.path.isdir(mount_point):
             os.mkdir(mount_point, 0o755)
-        Utility.hack_sync_and_sleep(max_sync_seconds=BOOT_RESERVED_CHECK_SYNC_SECONDS)
+        Utility.hack_sync_and_sleep(max_sync_seconds=sync_seconds)
         process, flat_command_string, failed_message = Utility.run(
             "Mounting NTFS filesystem "
             + partition_key
@@ -4264,7 +4272,7 @@ class BackupManager:
             )
             # Again, not a fatal error so returning true
             return True, failed_message, is_windows_reserved
-        Utility.hack_sync_and_sleep(max_sync_seconds=BOOT_RESERVED_CHECK_SYNC_SECONDS)
+        Utility.hack_sync_and_sleep(max_sync_seconds=sync_seconds)
 
         boot_dir_path = os.path.join(mount_point, "Boot")
         bootmgr_path = os.path.join(mount_point, "bootmgr")
@@ -4278,7 +4286,7 @@ class BackupManager:
             is_windows_reserved = True
 
         is_unmounted, message = Utility.umount_warn_on_busy(
-            partition_key, max_sync_seconds=BOOT_RESERVED_CHECK_SYNC_SECONDS
+            partition_key, max_sync_seconds=sync_seconds
         )
         if not is_unmounted:
             # Being unable to unmount the partition that was just mounted is considered fatal.
@@ -4376,8 +4384,15 @@ class BackupManager:
                                 + "\n"
                             )
                         else:
+                            failed = self.failed_partition_count
                             self.summary_message = (
-                                _("Backup succeeded with some errors:")
+                                (
+                                    _(
+                                        "This backup is incomplete: {count} partition(s) could not be saved."
+                                    ).format(count=failed)
+                                    if failed
+                                    else _("Backup succeeded with some errors:")
+                                )
                                 + "\n\n"
                                 + self.summary_message
                                 + "\n\n"
@@ -4461,7 +4476,10 @@ class BackupManager:
 
 {message}""".format(
                 heading=_("Backup Summary"),
-                message=self.ui_manager.escape_text(input=self.summary_message),
+                # Some translated messages are bold elsewhere; here the tags would be shown.
+                message=self.ui_manager.escape_text(
+                    input=re.sub(r"</?b>", "", self.summary_message)
+                ),
             )
         self.ui_manager.display_summary_text(text_to_display=text_to_display)
 

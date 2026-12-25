@@ -673,7 +673,8 @@ class UmountSyncTest(unittest.TestCase):
         self.assertIn("if partition_result is not None:", loop)
         boot = src[src.index("    def is_partition_windows_boot_reserved(") :]
         boot = boot[: boot.index("\n    def ", 10)]
-        self.assertEqual(boot.count("BOOT_RESERVED_CHECK_SYNC_SECONDS"), 3)
+        self.assertEqual(boot.count("max_sync_seconds=sync_seconds"), 3)
+        self.assertIn("BOOT_RESERVED_CHECK_SYNC_SECONDS", boot)
         self.assertNotIn("hack_sync_and_sleep()", boot)
 
 

@@ -26,6 +26,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime
 from unittest.mock import patch
 
 import backup_manager
@@ -296,6 +297,61 @@ class DestinationFullTest(unittest.TestCase):
                 self.assertEqual(bm.failed_partition_count, 1)
                 self.assertIn("The destination drive is full.", bm.summary_message)
                 self.assertEqual("(differential)" in bm.summary_message, base_dir is not None)
+
+
+class SummaryTextTest(unittest.TestCase):
+    def _summary(self, failed):
+        ui = _RecordingUi()
+        ui.shown = []
+        ui.display_summary_text = lambda text_to_display: ui.shown.append(text_to_display)
+        with tempfile.TemporaryDirectory() as td:
+            bm = BackupManager(ui, "test")
+            bm.logger = None
+            bm.dest_dir = td
+            bm.is_cloning = False
+            bm.backup_timestart = datetime.now()
+            bm.summary_message_lock = threading.Lock()
+            bm.failed_partition_count = failed
+            bm.at_least_one_non_fatal_error = True
+            bm.completed_backup_callback = lambda _ok: None
+            bm.summary_message = "<b>Failed to backup partition</b> /dev/a1 <ntfs>\n"
+            with patch("backup_manager.Utility.umount_warn_on_busy", return_value=(True, "")):
+                bm.completed_backup(True, "")
+            self.assertFalse(os.path.exists(os.path.join(td, "Info-img-id.txt")) and failed)
+        return "\n".join(ui.shown)
+
+    def test_a_missing_partition_is_not_called_a_success(self):
+        text = self._summary(failed=2)
+        self.assertIn("This backup is incomplete: 2 partition(s) could not be saved.", text)
+        self.assertNotIn("succeeded", text)
+        # The tags of a translated message are not shown as text.
+        self.assertIn("Failed to backup partition /dev/a1", text)
+        self.assertEqual(text.count("<b>"), 1)  # the heading "Backup Summary"
+
+    def test_other_problems_keep_the_old_heading(self):
+        self.assertIn("Backup succeeded with some errors:", self._summary(failed=0))
+
+
+class BootPartitionCheckTest(unittest.TestCase):
+    """The check must not wait for the data that the other drive is writing."""
+
+    def test_sync_limit(self):
+        for group, limit in ((None, 30), (object(), 1)):
+            bm = BackupManager(_RecordingUi(), "test")
+            bm.logger = None
+            bm._group = group
+            ok = subprocess.CompletedProcess([], 0, "", "")
+            with (
+                tempfile.TemporaryDirectory() as td,
+                patch("backup_manager.Utility.hack_sync_and_sleep") as sync,
+                patch("backup_manager.Utility.run", return_value=(ok, "", "")),
+                patch("backup_manager.Utility.umount_warn_on_busy", return_value=(True, "")) as um,
+            ):
+                self.assertEqual(
+                    bm.is_partition_windows_boot_reserved("/dev/a1", td), (True, "", False)
+                )
+            limits = [c.kwargs["max_sync_seconds"] for c in sync.mock_calls + um.mock_calls]
+            self.assertEqual(limits, [limit] * 3)
 
 
 class UsedBytesOfRealFilesystemsTest(unittest.TestCase):

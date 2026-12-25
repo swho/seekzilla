@@ -527,6 +527,9 @@ msgstr "已成功備份分割區 {partition_name}"
 msgid "Backup saved successfully."
 msgstr "備份已成功儲存。"
 
+msgid "This backup is incomplete: {count} partition(s) could not be saved."
+msgstr "這次的備份不完整：有 {count} 個分割區沒有儲存成功。"
+
 msgid "Backup succeeded with some errors:"
 msgstr "備份成功，但出現一些錯誤："
 

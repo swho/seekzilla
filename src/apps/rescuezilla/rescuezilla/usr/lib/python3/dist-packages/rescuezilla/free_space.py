@@ -174,6 +174,8 @@ def _used_ntfs(fh):
     if record[:4] != b"FILE":
         return None
     usa, usa_count = struct.unpack_from("<HH", record, 4)
+    if usa_count > record_size // 512 + 1:
+        return None
     for i in range(1, usa_count):
         end = i * 512
         if record[end - 2 : end] != record[usa : usa + 2]:
